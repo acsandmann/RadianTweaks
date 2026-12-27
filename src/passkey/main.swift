@@ -1,19 +1,33 @@
-// safari-passkey makes one passkey request in Safari for the Passkeys tweak. The request is a line of JSON on
-// standard input, which stays open for as long as the answer is wanted. The answer is JSON on standard output.
+// safari-passkey makes one passkey request in another browser for the Passkeys tweak. The request is a line of JSON
+// on standard input, which stays open for as long as the answer is wanted. The answer is JSON on standard output.
 //
-// Safari only shows a passkey prompt in a window that's visible and in front. So the site is loaded in a
-// window behind Radian first. That one opens a small pop-up, and only the pop-up comes to the front.
+// It uses any browser made from Chromium that Apple has approved, and Safari if there's none. It's named after Safari because
+// versions of radianpatch that people have don't install a release without a file of that name.
 import AppKit
 import MachO
 
-struct Request: Decodable {
-    let kind, origin: String
-    let center: [Double]
+struct Request {
+    let json, kind, origin: String
+    let center: CGPoint
+
+    init?(_ line: String?) {
+        guard let line, let value = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+              let kind = value["kind"] as? String, ["get", "create"].contains(kind), value["publicKey"] is [String: Any],
+              let origin = value["origin"] as? String, let url = URL(string: origin), url.host != nil, ["https", "http"].contains(url.scheme),
+              let center = value["center"] as? [Double], center.count == 2 else { return nil }
+        (self.json, self.kind, self.origin, self.center) = (line, kind, origin, CGPoint(x: center[0], y: center[1]))
+    }
+
+    /// What makes the request in a page of the site.
+    func script(keepsNothing: Bool = false) -> String {
+        embedded("__request_js").replacingOccurrences(of: "REQUEST", with: "\(json), \(keepsNothing)")
+    }
 }
 
 enum Problem: Error {
     case missing(String)        // something people have to turn on: automation or javascript
     case failed(String)
+    case unusable               // this browser, but maybe not the next
     case closed                 // the window, by someone who doesn't want to sign in
     case script(Int, String)
 }
@@ -36,103 +50,6 @@ func wait(_ seconds: Double, or problem: Problem, until ready: () throws -> Bool
     }
 }
 
-// MARK: Safari
-
-let safariID = "com.apple.Safari"
-var safari: NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: safariID).first { !$0.isTerminated } }
-
-@discardableResult func tell(_ script: String) throws -> NSAppleEventDescriptor {
-    var error: NSDictionary?
-    let result = NSAppleScript(source: "tell application id \"\(safariID)\"\n\(script)\nend tell")?.executeAndReturnError(&error)
-    guard let result, error == nil else {
-        let number = error?[NSAppleScript.errorNumber] as? Int ?? 0
-        if number == errAEEventNotPermitted { throw Problem.missing("automation") }
-        throw Problem.script(number, error?[NSAppleScript.errorMessage] as? String ?? "")
-    }
-    return result
-}
-
-func quote(_ text: String) -> String {
-    "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-}
-
-struct Window {
-    let id: Int32
-
-    /// A window is found by something in its address or title, because opening one doesn't say which it is.
-    init(_ name: String) throws {
-        var found: Int32 = 0
-        try wait(20, or: .failed("Safari didn't open a window.")) {
-            found = (try? tell("""
-                repeat with each in windows
-                    try
-                        if URL of current tab of each contains \(quote(name)) or name of each contains \(quote(name)) then return id of each
-                    end try
-                end repeat
-                return 0
-                """).int32Value) ?? 0
-            if found == 0 { try tell("count windows") }  // for what's wrong, if it isn't that
-            return found != 0
-        }
-        id = found
-    }
-
-    func run(_ script: String) throws -> String {
-        do {
-            return try tell("do JavaScript \(quote(script)) in current tab of window id \(id)").stringValue ?? ""
-        } catch Problem.script(let number, let message) {
-            if number == errAENoSuchObject { throw Problem.closed }
-            if number == 8 || message.contains("Allow JavaScript from Apple Events") { throw Problem.missing("javascript") }
-            throw Problem.script(number, message)
-        }
-    }
-
-    func close() { _ = try? tell("close window id \(id)") }
-}
-
-// MARK: The request
-
-func ask(_ request: Request, _ json: String) throws -> String {
-    let name = "radiantweaks-" + UUID().uuidString
-    // robots.txt is on the site, but isn't one of its pages.
-    let address = "\(request.origin)/robots.txt#\(name)"
-    if safari != nil {
-        try tell("make new document with properties {URL:\(quote(address))}")
-    } else {
-        guard let url = URL(string: address), let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: safariID) else { throw Problem.failed("Safari can't be opened.") }
-        let options = NSWorkspace.OpenConfiguration()
-        options.activates = false
-        options.addsToRecentItems = false
-        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: options)
-    }
-
-    let page = try Window(name)
-    let popup: Window
-    do {
-        defer { page.close() }
-        try wait(20, or: .failed("Safari couldn't open \(request.origin).")) {
-            try page.run("document.readyState + location.origin") == "complete" + request.origin
-        }
-        _ = try page.run("open('', '', 'popup,width=\(size.width),height=\(size.height)').document.title = '\(name)-popup'")
-        popup = try Window(name + "-popup")
-    }
-    defer { popup.close() }
-
-    let left = Int(request.center[0] - size.width / 2), top = Int(request.center[1] - size.height)
-    try tell("set bounds of window id \(popup.id) to {\(left), \(top), \(left + Int(size.width)), \(top + Int(size.height))}")
-    safari?.activate()
-    try wait(10, or: .failed("Safari didn't come to the front.")) { try popup.run("String(document.hasFocus())") == "true" }
-
-    _ = try popup.run(embedded("__safari_js").replacingOccurrences(of: "REQUEST", with: json))
-    var answer = ""
-    try wait(5 * 60, or: .failed("The passkey request timed out.")) {
-        try pause(0.1)
-        answer = try popup.run("JSON.stringify(window.answer) || ''")
-        return !answer.isEmpty
-    }
-    return answer
-}
-
 func embedded(_ section: String) -> String {
     var size: UInt = 0
     let start = getsectiondata(#dsohandle.assumingMemoryBound(to: mach_header_64.self), "__TEXT", section, &size)
@@ -143,57 +60,71 @@ func embedded(_ section: String) -> String {
 /// because Radian isn't signed for that. So this starts itself over, responsible for itself. Chromium does the
 /// same for the programs that extensions talk to.
 func standAlone() {
-    guard CommandLine.arguments.count == 1, let path = Bundle.main.executablePath,
-          let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") else { return }
-    let disclaim = unsafeBitCast(symbol, to: (@convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32).self)
+    guard CommandLine.arguments.count == 1, let path = Bundle.main.executablePath else { return }
     var attributes: posix_spawnattr_t?
     posix_spawnattr_init(&attributes)
     posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETEXEC))  // in place of this process, not next to it
-    guard disclaim(&attributes, 1) == 0 else { return }
+    guard disclaim(&attributes) else { return }
     var arguments = [strdup(path), strdup("--alone"), nil]
     posix_spawn(nil, path, nil, &attributes, &arguments, environ)
 }
 
-/// Radian may have quit by now.
-func reply(_ answer: String) { try? FileHandle.standardOutput.write(contentsOf: Data(answer.utf8)) }
-
-func reply(_ answer: [String: Any]) {
-    if let data = try? JSONSerialization.data(withJSONObject: answer) { reply(String(decoding: data, as: UTF8.self)) }
+/// Makes a program responsible for itself, so macOS asks about it by its own name.
+func disclaim(_ attributes: inout posix_spawnattr_t?) -> Bool {
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") else { return false }
+    return unsafeBitCast(symbol, to: (@convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32).self)(&attributes, 1) == 0
 }
 
+/// Apple only takes one request at a time from a browser. If the last one is still being cancelled, wait for that.
+func waitForTurn() throws {
+    let lock = open(NSTemporaryDirectory() + "com.radiantweaks.passkey", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    guard lock >= 0 else { return }
+    try? wait(8, or: .closed) { flock(lock, LOCK_EX | LOCK_NB) == 0 }
+    if cancelled { throw Problem.failed("Cancelled.") }
+}
+
+/// Radian may have quit by now.
+func reply(_ answer: String) {
+    try? FileHandle.standardOutput.write(contentsOf: Data(answer.utf8))
+    try? FileHandle.standardOutput.close()  // Radian has the answer, so the page can go on
+}
+
+func reply(_ answer: () throws -> String) {
+    func reply(_ name: String, _ value: Any) {
+        if let data = try? JSONSerialization.data(withJSONObject: [name: value]) { RadianPasskey.reply(String(decoding: data, as: UTF8.self)) }
+    }
+    func refuse(_ message: String) { reply("error", ["name": "NotAllowedError", "message": message]) }
+    do { RadianPasskey.reply(try answer()) }
+    catch Problem.missing(let what) { reply("missing", what) }
+    catch Problem.closed { refuse("The window was closed.") }
+    catch Problem.failed(let message) { refuse(message) }
+    catch Problem.script(let number, let message) { refuse("Safari: \(message) (\(number))") }
+    catch { refuse(error.localizedDescription) }
+}
+
+if CommandLine.arguments.dropFirst().first == "--check" {
+    print((Chromium.find().map(\.path) + ["Safari"]).joined(separator: "\n"))
+    exit(0)
+}
 standAlone()
 signal(SIGPIPE, SIG_IGN)
-signal(SIGTERM) { _ in cancelled = true }  // macOS can stop this along with Radian, and Safari has to be put back first
-guard let line = readLine(), let request = try? JSONDecoder().decode(Request.self, from: Data(line.utf8)), request.center.count == 2,
-      ["get", "create"].contains(request.kind) else { exit(1) }
+signal(SIGTERM) { _ in cancelled = true }  // macOS can stop this along with Radian, and there's cleaning up to do first
+guard let request = Request(readLine()) else { exit(1) }
 Thread.detachNewThread {
     while readLine() != nil {}
     cancelled = true
 }
 
-let front = NSWorkspace.shared.frontmostApplication, wasOpen = safari != nil
-do {
-    reply(try ask(request, line))
-} catch Problem.missing(let what) {
-    reply(["missing": what])
-    // Without permission there's no closing just the window.
-    if what == "automation", !wasOpen { safari?.terminate() }
-} catch Problem.closed {
-    reply(["error": ["name": "NotAllowedError", "message": "The Safari window was closed."]])
-} catch Problem.failed(let message) {
-    reply(["error": ["name": "NotAllowedError", "message": message]])
-} catch Problem.script(let number, let message) {
-    reply(["error": ["name": "NotAllowedError", "message": "Safari: \(message) (\(number))"]])
-}
-try? FileHandle.standardOutput.close()  // Radian has the answer, so the page can go on
-
-if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == safariID { front?.activate() }
-// Leave Safari as it was, unless someone has started using it. Its windows take a moment to close.
-cancelled = false
-if !wasOpen, let safari {
-    try? wait(2, or: .closed) { try tell("count windows").int32Value == 0 }
-    if (try? tell("count windows").int32Value) == 0 {
-        safari.terminate()
-        try? wait(5, or: .closed) { safari.isTerminated }
+do { try waitForTurn() } catch { reply { throw error }; exit(0) }
+for app in Chromium.find() {
+    let browser = Chromium(app), answer = Result { try browser.ask(request) }
+    if case .failure(Problem.unusable) = answer {
+        browser.quit()
+        if cancelled { exit(0) }
+        continue
     }
+    reply { try answer.get() }
+    browser.quit()
+    exit(0)
 }
+withSafari(request) { reply($0) }

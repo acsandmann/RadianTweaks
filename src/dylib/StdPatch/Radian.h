@@ -22,6 +22,8 @@
 #define RTRadianSettingsSection "SettingsSectionView"
 // Its own button for passwords, over a page's password field.
 #define RTRadianPasswordButton "ShellPasswordSuggestionView"
+// Pops the video out when you switch apps.
+#define RTRadianVideoPopOut "AppSwitchPictureInPicture"
 // A tab's side of the browser engine.
 #define RTRadianSession "CEFSession"
 // A window's tabs and what's selected.

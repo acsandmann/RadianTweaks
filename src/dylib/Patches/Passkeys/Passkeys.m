@@ -1,16 +1,19 @@
+#import "Passkeys.h"
 #import "StdPatch/Web.h"
+#import "RadianTweaks-Swift.h"
 #import <dlfcn.h>
 #import <mach-o/getsect.h>
 
-// Apple only lets browsers it has approved use passkeys, and Radian isn't one yet. Safari is. page.js sends a
-// page's request here, bin/safari-passkey makes the same request in a small Safari window on the same site,
-// and the page gets Safari's answer.
+// Apple only lets browsers it has approved use passkeys, and Radian isn't one yet. page.js sends a page's request
+// here, bin/safari-passkey makes the same request on the same site in a small window of a browser that is, and the
+// page gets its answer.
 
 static RTPatch *sPatch;
 static RTWebScript *sScript;
 static NSString *sRequest;  // one at a time
 static RTWebPage *sPage;    // that asked
-static NSTask *sSafari;     // closing its input cancels it
+static NSTask *sBrowser;    // closing its input cancels it
+static NSMapTable<RTWebPage *, NSString *> *sWanted;  // requests that wait for someone to pick a suggestion
 
 static NSString *Helper(void) { return RTSupport(@"bin/safari-passkey"); }
 
@@ -19,8 +22,8 @@ static BOOL Available(void) { return RTHasWebPages(); }
 static NSDictionary *Error(NSString *name, NSString *message) { return @{ @"error" : @{ @"name" : name, @"message" : message } }; }
 
 static void Cancel(void) {
-    [[sSafari.standardInput fileHandleForWriting] closeAndReturnError:nil];
-    sSafari = nil;
+    [[sBrowser.standardInput fileHandleForWriting] closeAndReturnError:nil];
+    sBrowser = nil;
     sRequest = nil;
     sPage = nil;
 }
@@ -31,8 +34,8 @@ static void Explain(NSString *missing) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = permission ? @"Allow Passkeys to Use Safari" : @"Allow JavaScript in Safari";
     alert.informativeText = permission
-        ? @"Passkeys go through Safari. In Privacy & Security > Automation, turn on Safari under safari-passkey."
-        : @"Passkeys go through Safari. In Safari’s settings, turn on Advanced > Show features for web developers, then Developer > Allow JavaScript from Apple Events.";
+        ? @"Passkeys go through Safari. In Privacy & Security > Automation, turn on Safari under safari-passkey. With Chrome, Edge, Vivaldi or Helium installed, there’s nothing to set up."
+        : @"Passkeys go through Safari. In Safari’s settings, turn on Advanced > Show features for web developers, then Developer > Allow JavaScript from Apple Events. With Chrome, Edge, Vivaldi or Helium installed, there’s nothing to set up.";
     [alert addButtonWithTitle:permission ? @"Open System Settings" : @"Open Safari"];
     [alert addButtonWithTitle:@"Cancel"];
     void (^done)(NSModalResponse) = ^(NSModalResponse response) {
@@ -47,13 +50,13 @@ static void Explain(NSString *missing) {
 }
 
 static void Ask(NSDictionary *request, void (^done)(NSDictionary *answer)) {
-    NSTask *safari = [NSTask new];
-    safari.executableURL = [NSURL fileURLWithPath:Helper()];
+    NSTask *browser = [NSTask new];
+    browser.executableURL = [NSURL fileURLWithPath:Helper()];
     NSPipe *input = [NSPipe pipe], *output = [NSPipe pipe];
-    safari.standardInput = input;
-    safari.standardOutput = output;
-    if (![safari launchAndReturnError:nil]) return done(nil);
-    sSafari = safari;
+    browser.standardInput = input;
+    browser.standardOutput = output;
+    if (![browser launchAndReturnError:nil]) return done(nil);
+    sBrowser = browser;
     NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:request options:0 error:nil] mutableCopy];
     [line appendBytes:"\n" length:1];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -61,15 +64,28 @@ static void Ask(NSDictionary *request, void (^done)(NSDictionary *answer)) {
         NSData *data = [output.fileHandleForReading readDataToEndOfFileAndReturnError:nil];
         NSDictionary *answer = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (sSafari != safari) return;  // cancelled
+            if (sBrowser != browser) return;  // cancelled
             Cancel();
             done(answer);
         });
     });
 }
 
+BOOL RTPasskeyIsWanted(int tab) {
+    if (sPatch->on)
+        for (RTWebPage *page in sWanted) if (page.tabNumber == tab) return YES;
+    return NO;
+}
+
+void RTPasskeyPicked(int tab) {
+    for (RTWebPage *page in sWanted) if (page.tabNumber == tab) return [page send:[sWanted objectForKey:page] detail:@{}];
+}
+
 static void Received(RTWebPage *page, NSString *text) {
-    if (!text) return page == sPage ? Cancel() : (void)0;
+    if (!text) {
+        [sWanted removeObjectForKey:page];
+        return page == sPage ? Cancel() : (void)0;
+    }
     NSDictionary *message = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     if (![message isKindOfClass:NSDictionary.class]) return;
     NSString *request = message[@"id"], *kind = message[@"kind"];
@@ -77,18 +93,24 @@ static void Received(RTWebPage *page, NSString *text) {
     if ([kind isEqual:@"cancel"]) return [sRequest isEqual:request] ? Cancel() : (void)0;
     void (^answer)(NSDictionary *) = ^(NSDictionary *detail) { [page send:request detail:detail]; };
     if (!sPatch->on) return answer(@{});  // Radian handles it itself
-    if (sSafari) return answer(Error(@"NotAllowedError", @"Another passkey request is open."));
+    if ([kind isEqual:@"canSuggest"]) return answer(@{ @"yes" : @(RTApplePasswords.isTurnedOn) });
+    if ([kind isEqual:@"suggest"]) {
+        [sWanted setObject:request forKey:page];
+        return [RTApplePasswords lookAgainInTab:page.tabNumber];
+    }
+    if ([kind isEqual:@"forget"]) return [[sWanted objectForKey:page] isEqual:request] ? [sWanted removeObjectForKey:page] : (void)0;
+    if (sBrowser) return answer(Error(@"NotAllowedError", @"Another passkey request is open."));
     if (![@[ @"get", @"create" ] containsObject:kind] || ![message[@"publicKey"] isKindOfClass:NSDictionary.class]) return;
     sRequest = request;
     sPage = page;
     [page findOrigin:^(NSString *origin) {
-        if (![sRequest isEqual:request] || sSafari) return;
+        if (![sRequest isEqual:request] || sBrowser) return;
         BOOL allowed = [origin hasPrefix:@"https://"] || [[NSURL URLWithString:origin ?: @""].host isEqual:@"localhost"];
         if (!allowed || !NSApp.active) {
             Cancel();
             return answer(Error(@"NotAllowedError", @"The page isn't in front."));
         }
-        // Safari counts from the top of the main screen.
+        // Other apps count from the top of the main screen.
         NSRect window = NSApp.keyWindow.frame;
         NSArray *center = @[ @(NSMidX(window)), @(NSMaxY(NSScreen.screens.firstObject.frame) - NSMidY(window)) ];
         Ask(@{ @"kind" : kind, @"origin" : origin, @"publicKey" : message[@"publicKey"], @"center" : center }, ^(NSDictionary *result) {
@@ -100,6 +122,7 @@ static void Received(RTWebPage *page, NSString *text) {
 
 static void Install(RTPatch *patch) {
     sPatch = patch;
+    sWanted = [NSMapTable strongToStrongObjectsMapTable];
     Dl_info here;
     unsigned long size = 0;
     dladdr(&sPatch, &here);
@@ -120,7 +143,7 @@ RT_PATCH(Passkeys) {
     .key = @"passkeys",
     .order = 110,
     .title = @"Passkeys",
-    .detail = @"Sign in with passkeys from Apple Passwords. A small Safari window asks for them.",
+    .detail = @"Sign in with passkeys from Apple Passwords. A small window of another browser asks for them.",
     .section = @"Websites",
     .color = RTColorGreen,
     .glyph = @"<g fill='white' stroke='none'><circle cx='17' cy='14.5' r='6.5'/>"

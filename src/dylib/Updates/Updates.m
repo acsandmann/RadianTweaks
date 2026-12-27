@@ -6,10 +6,13 @@ static NSString *const kAutoUpdate = @"autoUpdate";
 static BOOL sHandedOff;
 static NSString *sNewerRadian;
 static NSDate *sRadianChecked;
+static RTUpdateStep sUpdateStep;
 
 static NSString *TagIn(NSString *file) { return [NSDictionary dictionaryWithContentsOfFile:RTSupport(file)][@"tag"]; }
 NSString *RTInstalledVersion(void) { return TagIn(@"release.plist"); }
 NSString *RTWaitingVersion(void) { return TagIn(@"staged/RadianTweaks/release.plist"); }
+
+RTUpdateStep RTCurrentUpdateStep(void) { return sUpdateStep; }
 
 NSString *RTNewerRadian(void) { return sNewerRadian; }
 NSDate *RTRadianChecked(void) { return sRadianChecked; }
@@ -49,10 +52,12 @@ static void ShowUpdateButton(void) {
 }
 
 /// "check" also looks for a new RadianTweaks online. "status" only reads what's on this Mac.
-static void Check(NSString *command) {
-    Run(@[ command ], ^(NSData *output) {
+static BOOL Check(NSString *command, void (^done)(NSDictionary *found)) {
+    return Run(@[ command ], ^(NSData *output) {
         NSDictionary *found = [NSJSONSerialization JSONObjectWithData:output options:0 error:nil];
-        if (![found isKindOfClass:NSDictionary.class]) return;
+        if (![found isKindOfClass:NSDictionary.class]) found = nil;
+        if (done) done(found);
+        if (!found) return;
         NSString *before = sNewerRadian;
         NSNumber *checked = found[@"radianChecked"];
         NSString *update = found[@"radianUpdate"], *tested = found[@"testedWith"];
@@ -66,6 +71,47 @@ static void Check(NSString *command) {
 
 static void Download(void) {
     if (RTInstalledVersion() && RTAutoUpdate()) Run(@[ @"self-update" ], ^(NSData *output) { RTPostStateChanged(); });
+}
+
+static void SetUpdateStep(RTUpdateStep step) {
+    sUpdateStep = step;
+    RTPostStateChanged();
+}
+
+/// Opens like Radian's popups about its own updates: by itself, and without holding up anything else.
+static void ShowResult(NSString *title, NSString *text) {
+    static NSAlert *alert;
+    [alert.window close];
+    alert = [NSAlert new];
+    alert.messageText = title;
+    alert.informativeText = text;
+    NSButton *ok = [alert addButtonWithTitle:@"OK"];
+    ok.target = alert.window;
+    ok.action = @selector(close);
+    [alert layout];
+    [alert.window center];
+    [alert.window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+}
+
+void RTCheckForUpdate(void) {
+    if (sUpdateStep != RTUpdateStepNone) return;
+    void (^fail)(void) = ^{
+        SetUpdateStep(RTUpdateStepNone);
+        ShowResult(@"Update Error!", @"An error occurred in retrieving update information. Please try again later.");
+    };
+    SetUpdateStep(RTUpdateStepChecking);
+    BOOL runs = Check(@"check", ^(NSDictionary *found) {
+        if (![found[@"latest"] isKindOfClass:NSString.class]) return fail();
+        if (![found[@"available"] boolValue]) {
+            SetUpdateStep(RTUpdateStepNone);
+            return ShowResult(@"You’re up to date!", [NSString stringWithFormat:@"RadianTweaks %@ is currently the newest version available.", RTInstalledVersion()]);
+        }
+        SetUpdateStep(RTUpdateStepDownloading);
+        // Once it's downloaded, the button relaunches.
+        if (!Run(@[ @"self-update" ], ^(NSData *output) { RTWaitingVersion() ? SetUpdateStep(RTUpdateStepNone) : fail(); })) fail();
+    });
+    if (!runs) fail();
 }
 
 void RTSetAutoUpdate(BOOL on) {
@@ -87,11 +133,11 @@ void RTRemoveTweaks(void) { HandOff(@[ @"uninstall", @"--purge" ]); }
 
 void RTInstallUpdates(void) {
     RTLetRadianUpdate();
-    Check(@"status");
+    Check(@"status", nil);
     // Radian asks for its own updates about a second after it opens.
-    [NSTimer scheduledTimerWithTimeInterval:8 repeats:NO block:^(NSTimer *timer) { Check(@"check"); }];
+    [NSTimer scheduledTimerWithTimeInterval:8 repeats:NO block:^(NSTimer *timer) { Check(@"check", nil); }];
     Download();
-    [NSTimer scheduledTimerWithTimeInterval:24 * 60 * 60 repeats:YES block:^(NSTimer *timer) { Check(@"check"); Download(); }];
+    [NSTimer scheduledTimerWithTimeInterval:24 * 60 * 60 repeats:YES block:^(NSTimer *timer) { Check(@"check", nil); Download(); }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillTerminateNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         if (sHandedOff) return;
         NSArray *wait = @[ @"--wait", @(getpid()).stringValue ];

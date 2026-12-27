@@ -8,6 +8,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Browser-verified URL of this frame when known (always set for isolated-world scripts).
 @property(nonatomic, readonly, nullable) NSString *url;
 @property(nonatomic, readonly) BOOL isTopFrame;
+/// The URL of the page this frame is in, or of the page itself.
+@property(nonatomic, readonly, nullable) NSString *topURL;
 /// The site the page is on, like https://example.com. It's checked with the browser and not only the page.
 /// Nil for a page people aren't typing or clicking in.
 - (void)findOrigin:(void (^)(NSString *_Nullable origin))done;

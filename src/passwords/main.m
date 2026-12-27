@@ -7,6 +7,7 @@
 //   apple-passwords --check      Print JSON describing the detected broker browser and exit.
 //   (internal) --type=...        Chromium subprocess handoff mode when RT_PASSWORDS_HANDOFF is set.
 
+#import <CoreServices/CoreServices.h>
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 #import <errno.h>
@@ -157,12 +158,10 @@ static NSDictionary *BrowserCandidateAtURL(NSURL *appURL) {
 
 static NSInteger BrowserPriority(NSString *bundleID) {
     NSArray<NSString *> *preferred = @[
+        @"net.imput.helium",
         @"com.google.Chrome",
-        @"com.brave.Browser",
-        @"company.thebrowser.Browser",
         @"com.microsoft.edgemac",
         @"com.vivaldi.Vivaldi",
-        @"net.imput.helium",
     ];
     NSUInteger idx = [preferred indexOfObject:bundleID];
     return idx == NSNotFound ? 100 : (NSInteger)idx;
@@ -173,24 +172,13 @@ static NSDictionary *SelectBrokerBrowser(NSString *preferredPath) {
         NSDictionary *chosen = BrowserCandidateAtURL([NSURL fileURLWithPath:preferredPath]);
         if (chosen) return chosen;
     }
-    NSFileManager *fm = NSFileManager.defaultManager;
-    NSArray<NSURL *> *roots = @[
-        [NSURL fileURLWithPath:@"/Applications"],
-        [NSURL fileURLWithPath:[NSHomeDirectory() stringByAppendingPathComponent:@"Applications"]],
-        [NSURL fileURLWithPath:@"/System/Applications"],
-    ];
+    // Every app that opens web pages, wherever it is.
+    NSArray<NSURL *> *apps = CFBridgingRelease(LSCopyApplicationURLsForURL((__bridge CFURLRef)[NSURL URLWithString:@"https://example.com"], kLSRolesViewer));
     NSMutableArray<NSDictionary *> *candidates = [NSMutableArray array];
-    NSMutableSet<NSString *> *seen = [NSMutableSet set];
-    for (NSURL *root in roots) {
-        NSArray<NSURL *> *items = [fm contentsOfDirectoryAtURL:root includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
-        for (NSURL *url in items) {
-            if (![url.pathExtension.lowercaseString isEqual:@"app"]) continue;
-            NSString *resolved = url.URLByResolvingSymlinksInPath.path.stringByStandardizingPath;
-            if (!resolved.length || [seen containsObject:resolved]) continue;
-            [seen addObject:resolved];
-            NSDictionary *candidate = BrowserCandidateAtURL(url);
-            if (candidate) [candidates addObject:candidate];
-        }
+    for (NSURL *app in apps) {
+        NSDictionary *candidate = BrowserCandidateAtURL(app);
+        // Not Brave, even if it's the only one.
+        if (candidate && ![candidate[@"bundleIdentifier"] hasPrefix:@"com.brave."]) [candidates addObject:candidate];
     }
     [candidates sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         NSInteger pa = BrowserPriority(a[@"bundleIdentifier"]);
@@ -464,7 +452,7 @@ static int RunCheck(NSString *preferredBrowser) {
     }
     NSDictionary *browser = SelectBrokerBrowser(preferredBrowser);
     if (!browser) {
-        puts("{\"ok\":false,\"error\":\"Install Chrome, Brave, Arc, Edge, Vivaldi, or another entitled Chromium browser to broker Apple Passwords.\"}");
+        puts("{\"ok\":false,\"error\":\"Apple Passwords needs a browser that Apple has approved, like Chrome, Edge, Vivaldi or Helium.\"}");
         return 1;
     }
     NSDictionary *out = @{ @"ok" : @YES, @"browser" : browser[@"name"], @"path" : browser[@"bundlePath"], @"bundleIdentifier" : browser[@"bundleIdentifier"] };

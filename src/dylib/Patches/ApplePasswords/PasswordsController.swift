@@ -8,6 +8,8 @@ import AppKit
     private static var menuItem: NSMenuItem?
     private static weak var lastFocusedPage: RTWebPage?
     private static var isOn = false
+    /// What the last list of codes had, so that a page only gets the one someone picks.
+    private static var codes: (page: RTWebPage?, list: [SavedCode]) = (nil, [])
     private static var terminationObserver: Any?
     private static var launchObserver: Any?
 
@@ -25,6 +27,7 @@ import AppKit
                 lastFocusedPage?.send("rtPasswordsUnlocked", detail: [:])
             }
         }
+        client.onNewCode = { lastFocusedPage?.send("rtPasswordsLookAgain", detail: [:]) }
         client.chooseAccount = { host, usernames, chosen in
             panel.showChoice(title: "Which account on \(host) is this password for?", usernames: usernames, chosen: chosen)
         }
@@ -45,6 +48,13 @@ import AppKit
         launchObserver = NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in
             if isOn { installMenuItem() }
         }
+    }
+
+    @objc static var isTurnedOn: Bool { isOn }
+
+    /// There's something new to suggest in a tab.
+    @objc static func lookAgain(inTab tab: Int32) {
+        if isOn, let page = lastFocusedPage, page.tabNumber == tab { page.send("rtPasswordsLookAgain", detail: [:]) }
     }
 
     @objc static func turn(_ on: Bool) {
@@ -197,6 +207,7 @@ import AppKit
     private static func handle(page: RTWebPage, text: String?) {
         guard let text else {
             if lastFocusedPage === page { lastFocusedPage = nil }
+            if codes.page === page { codes = (nil, []) }
             return
         }
         guard isOn,
@@ -207,6 +218,8 @@ import AppKit
         let requestId = message["id"] as? String
         let answer: ([String: Any]) -> Void = { detail in
             guard let requestId else { return }
+            var detail = detail
+            if type == "inlineLogins", page.isTopFrame { detail["passkey"] = RTPasskeyIsWanted(page.tabNumber) }
             DispatchQueue.main.async { page.send(requestId, detail: detail) }
         }
 
@@ -230,6 +243,40 @@ import AppKit
                         answer(["ok": true, "locked": true, "logins": []])
                     case .failure:
                         answer(["ok": true, "locked": false, "logins": []])
+                    }
+                }
+            }
+
+        case "picked":
+            guard let username = message["username"] as? String, !username.isEmpty else { return }
+            page.findURL { if let url = $0 { client.prefer(username: username, on: url) } }
+
+        case "passkey":
+            if page.isTopFrame { RTPasskeyPicked(page.tabNumber) }
+
+        case "codes":
+            page.findURL { rawURL in
+                guard let url = rawURL, PasswordsHelperLogic.isSupportedCredentialURL(url) else { return answer([:]) }
+                if !client.isReady { return answer(["locked": true]) }
+                client.getCodes(tabId: Int(page.tabNumber), urls: urls(of: page, at: url)) { result in
+                    DispatchQueue.main.async {
+                        let list = (try? result.get()) ?? []
+                        codes = (page, list)
+                        answer(["codes": list.map { ["name": $0.username, "domain": $0.domain, "source": $0.isGenerated ? "Passwords" : $0.source] }])
+                    }
+                }
+            }
+
+        case "fillCode":
+            guard let index = message["index"] as? Int, codes.page === page, codes.list.indices.contains(index) else { return answer([:]) }
+            let code = codes.list[index]
+            page.findURL { rawURL in
+                guard let url = rawURL, PasswordsHelperLogic.isSupportedCredentialURL(url), let host = PasswordsHelperLogic.host(of: url) else { return answer([:]) }
+                client.currentCode(code, tabId: Int(page.tabNumber), urls: urls(of: page, at: url)) { result in
+                    DispatchQueue.main.async {
+                        guard let text = try? result.get() else { return answer(["error": "Apple Passwords didn’t give a code."]) }
+                        page.send("rtPasswordsFillCode", detail: ["code": text, "expectedHost": host])
+                        answer(["filled": true])
                     }
                 }
             }
@@ -272,6 +319,10 @@ import AppKit
         }
     }
 
+    private static func urls(of page: RTWebPage, at url: String) -> [String] {
+        page.isTopFrame ? [url] : [url] + [page.topURL].compactMap { $0 }
+    }
+
     private static func fill(login username: String, in page: RTWebPage, url: String, replyId: String?) {
         guard let host = PasswordsHelperLogic.host(of: url) else {
             if let replyId { DispatchQueue.main.async { page.send(replyId, detail: ["ok": false, "filled": false]) } }
@@ -290,8 +341,10 @@ import AppKit
                 case .failure(PasswordsClientError.notUnlocked):
                     beginUnlockFlow(for: page)
                     if let replyId { page.send(replyId, detail: ["ok": true, "locked": true, "filled": false]) }
-                default:
-                    if let replyId { page.send(replyId, detail: ["ok": true, "filled": false]) }
+                case .success:
+                    if let replyId { page.send(replyId, detail: ["ok": true, "filled": false, "error": "No password saved for this account."]) }
+                case .failure:
+                    if let replyId { page.send(replyId, detail: ["ok": true, "filled": false, "error": "Apple Passwords didn’t give the password."]) }
                 }
             }
         }

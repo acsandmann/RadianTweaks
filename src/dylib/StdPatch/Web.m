@@ -366,6 +366,10 @@ static void EnsureInitialized(void) {
 - (int)tabNumber { return tab; }
 - (NSString *)url { return url; }
 - (BOOL)isTopFrame { return isTopFrame; }
+- (NSString *)topURL {
+    RTTab *current = sTabs[@(tab)];
+    return current ? current->topURL : nil;
+}
 
 - (void)run:(NSString *)expression then:(void (^)(id value))done {
     RTTab *current = sTabs[@(tab)];

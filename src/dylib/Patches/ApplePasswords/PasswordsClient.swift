@@ -1,6 +1,7 @@
 // Native client for macOS PasswordManagerBrowserExtensionHelper over bin/apple-passwords.
 // Runs all framing, SRP-6a crypto, credential caching, MRU ordering, and deferred saves inside Radian.
 import Foundation
+import os
 
 struct SavedLogin: Equatable {
     let username: String
@@ -11,6 +12,22 @@ struct FilledCredential: Equatable {
     let username: String
     let password: String
     let sites: [String]
+}
+
+/// A code to sign in with, from Passwords, Messages or Mail.
+struct SavedCode: Equatable {
+    let username: String
+    let domain: String
+    let source: String
+    let code: String
+    /// Passwords makes a new one every 30 seconds, so this kind is asked for again when it's used.
+    var isGenerated: Bool { source == "totp" }
+
+    init?(_ entry: [String: Any]) {
+        func text(_ key: String) -> String { entry[key] as? String ?? (entry[key] as? NSNumber)?.stringValue ?? "" }
+        (username, domain, source, code) = (text("username"), text("domain"), text("source"), text("code"))
+        if code.isEmpty && !isGenerated { return nil }
+    }
 }
 
 enum PasswordsState: Equatable {
@@ -95,6 +112,20 @@ enum PasswordsHelperLogic {
         }
     }
 
+    /// The entry to fill in. There can be several for a name, like one for x.com and one for twitter.com, and some
+    /// have no password. Apple also returns names that only start the same.
+    static func pickEntry(_ entries: [[String: Any]], username: String, host: String) -> [String: Any]? {
+        func rank(_ entry: [String: Any]) -> Int {
+            let isSame = normalizeUsername(entry["USR"] as? String ?? "") == normalizeUsername(username)
+            let isHere = (entry["sites"] as? [String] ?? []).contains { host == $0.lowercased() || host.hasSuffix("." + $0.lowercased()) }
+            return (isSame ? 0 : 2) + (isHere ? 0 : 1)
+        }
+        let usable = entries.filter { !($0["PWD"] as? String ?? "").isEmpty }
+        let best = usable.enumerated().min { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }?.element
+        // Someone else's password is worse than none.
+        return best.flatMap { rank($0) < 2 ? $0 : nil }
+    }
+
     static func orderByMRU(_ logins: [SavedLogin], mru: [String]) -> [SavedLogin] {
         guard !mru.isEmpty else { return logins }
         let indexed = logins.enumerated().map { (idx: $0.offset, login: $0.element) }
@@ -150,6 +181,9 @@ final class PasswordsClient {
         case passwordsDisabled = 9
         case reloginNeeded = 10
         case getCapabilities = 14
+        case codeAvailable = 15
+        case getCodes = 16
+        case useCode = 17
     }
 
     private enum Action: Int {
@@ -176,6 +210,7 @@ final class PasswordsClient {
         let at: Date
     }
 
+    private static let log = Logger(subsystem: "com.radiantweaks", category: "passwords")
     private static let pwCacheTTL: TimeInterval = 120
     private static let pendingSaveTTL: TimeInterval = 600
     private static let maxFrameBytes: UInt32 = 1 << 20
@@ -198,6 +233,9 @@ final class PasswordsClient {
     var onStateChange: ((PasswordsState) -> Void)?
     /// Asks which account a new password is for, when the page doesn't say and there's more than one. "" is another one.
     var chooseAccount: ((_ host: String, _ usernames: [String], _ chosen: @escaping (String) -> Void) -> Void)?
+
+    /// A code has come in, like in Messages.
+    var onNewCode: (() -> Void)?
 
     private var mruByHost: [String: [String]] = [:]
     private var pwCache: [String: CachedPassword] = [:]
@@ -459,6 +497,7 @@ final class PasswordsClient {
         if let waiter = waiters.removeValue(forKey: cmd) {
             waiter(.success(message))
         }
+        if cmd == Command.codeAvailable.rawValue { DispatchQueue.main.async { [weak self] in self?.onNewCode?() } }
         if cmd == Command.passwordsDisabled.rawValue || cmd == Command.reloginNeeded.rawValue {
             session?.resetHandshake()
             setState(.needsPin)
@@ -709,8 +748,10 @@ final class PasswordsClient {
                         guard status == 0 else {
                             return completion(.failure(PasswordsClientError.protocolError("Password query failed (status \(status)).")))
                         }
-                        guard let entry = (res["Entries"] as? [[String: Any]])?.first,
+                        let entries = res["Entries"] as? [[String: Any]] ?? []
+                        guard let entry = PasswordsHelperLogic.pickEntry(entries, username: username, host: hostname),
                               let pwd = entry["PWD"] as? String else {
+                            Self.log.notice("No password in \(entries.count) entries, which have \(Set(entries.flatMap(\.keys)).sorted().joined(separator: " "), privacy: .public)")
                             return completion(.success(nil))
                         }
                         let cred = FilledCredential(username: entry["USR"] as? String ?? username, password: pwd, sites: entry["sites"] as? [String] ?? [])
@@ -718,6 +759,53 @@ final class PasswordsClient {
                         self.recordMRU(host: hostname, username: cred.username)
                         completion(.success(cred))
                     }
+                }
+            }
+        }
+    }
+
+    /// Someone signs in with this one, so it goes first next time.
+    func prefer(username: String, on url: String) {
+        guard let host = PasswordsHelperLogic.host(of: url) else { return }
+        queue.async { [weak self] in self?.recordMRU(host: host, username: username) }
+    }
+
+    // MARK: Codes
+
+    /// The codes that fit a page. The first URL is the frame that wants one, and the rest are the ones around it.
+    func getCodes(tabId: Int, urls: [String], completion: @escaping (Result<[SavedCode], Error>) -> Void) {
+        queryCodes(.getCodes, "CmdGetOneTimeCodes", .ghostSearch, tabId: tabId, urls: urls, username: "", timeout: 5, completion: completion)
+    }
+
+    /// What to type for one of those. macOS can ask for Touch ID first, so this can take a while.
+    func currentCode(_ code: SavedCode, tabId: Int, urls: [String], completion: @escaping (Result<String?, Error>) -> Void) {
+        guard code.isGenerated else { return completion(.success(code.code)) }
+        queryCodes(.useCode, "CmdDidFillOneTimeCode", .search, tabId: tabId, urls: urls, username: code.username, timeout: nil) { result in
+            completion(result.map { codes in
+                let fresh = codes.first { $0.isGenerated && $0.username == code.username } ?? (codes.count == 1 ? codes[0] : nil)
+                return [fresh?.code, code.code].compactMap { $0 }.first { !$0.isEmpty }
+            })
+        }
+    }
+
+    private func queryCodes(_ command: Command, _ name: String, _ action: Action, tabId: Int, urls: [String], username: String, timeout: TimeInterval?,
+                            completion: @escaping (Result<[SavedCode], Error>) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            guard self.isReady else { return completion(.failure(PasswordsClientError.notUnlocked)) }
+            guard self.capabilities["canFillOneTimeCodes"] as? Bool == true else { return completion(.success([])) }
+            var body: [String: Any] = ["ACT": action.rawValue, "TYPE": "oneTimeCodes", "frameURLs": urls]
+            if !username.isEmpty { body["username"] = username }
+            self.enqueueSerialized { done in
+                self.encryptedQuery(cmd: command, qid: name, tabId: tabId, hostname: urls.first.flatMap(PasswordsHelperLogic.host) ?? "", payloadBody: body, timeout: timeout) { result in
+                    defer { done() }
+                    completion(result.flatMap { reply in
+                        switch reply["STATUS"] as? Int ?? -1 {
+                        case 0: return .success((reply["Entries"] as? [[String: Any]] ?? []).compactMap(SavedCode.init))
+                        case 3: return .success([])
+                        case let status: return .failure(PasswordsClientError.protocolError("Apple Passwords gave no code (status \(status))."))
+                        }
+                    })
                 }
             }
         }

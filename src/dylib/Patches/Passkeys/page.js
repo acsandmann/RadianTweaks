@@ -83,21 +83,54 @@
     });
   };
 
-  // Suggestions while typing in a field only work with the browser's own passkeys.
+  // Some requests wait for someone to pick a passkey in a login field. Radian's list of passwords can suggest that.
+  const canSuggest = () => new Promise((resolve) => {
+    const id = crypto.randomUUID();
+    addEventListener(id, ({ detail }) => resolve(!!detail.yes), { once: true });
+    send(JSON.stringify({ id, kind: "canSuggest" }));
+  });
+  const picked = (signal) => new Promise((resolve, reject) => {
+    const id = crypto.randomUUID();
+    const suggest = () => send(JSON.stringify({ id, kind: "suggest" }));
+    const finish = () => {
+      send(JSON.stringify({ id, kind: "forget" }));
+      removeEventListener(id, pick);
+      removeEventListener("pageshow", back);
+      signal?.removeEventListener("abort", stop);
+    };
+    const pick = () => { finish(); resolve(); };
+    const stop = () => { finish(); reject(signal.reason); };
+    const back = ({ persisted }) => { if (persisted) suggest(); };
+    if (signal?.aborted) return reject(signal.reason);
+    addEventListener(id, pick);
+    addEventListener("pageshow", back);
+    signal?.addEventListener("abort", stop);
+    suggest();
+  });
+  const suggest = async (original, container, options) => {
+    if (!(await canSuggest())) return original.call(container, options);
+    for (;;) {
+      await picked(options.signal);
+      // The site doesn't hear of it when someone changes their mind. They can pick it again.
+      try { return await ask("get", original, container, options); } catch (error) { if (error?.name !== "NotAllowedError") throw error; }
+    }
+  };
+
   const wrap = (kind, original) => ({
     [kind](options) {
+      if (options?.publicKey && options.mediation === "conditional" && kind === "get") return suggest(original, this, options);
       if (!options?.publicKey || options.mediation === "conditional") return original.apply(this, arguments);
       return ask(kind, original, this, options);
     },
   })[kind];
   CredentialsContainer.prototype.get = wrap("get", get);
   CredentialsContainer.prototype.create = wrap("create", create);
-  // Without those, sites show a passkey button.
+  // Without suggestions, sites show a passkey button.
   const { getClientCapabilities } = PublicKeyCredential;
   if (getClientCapabilities)
     PublicKeyCredential.getClientCapabilities = async function () {
-      return { ...(await getClientCapabilities.call(this)), conditionalGet: false, passkeyPlatformAuthenticator: true, userVerifyingPlatformAuthenticator: true };
+      return { ...(await getClientCapabilities.call(this)), conditionalGet: await canSuggest(), passkeyPlatformAuthenticator: true, userVerifyingPlatformAuthenticator: true };
     };
-  PublicKeyCredential.isConditionalMediationAvailable = async function () { return false; };
+  PublicKeyCredential.isConditionalMediationAvailable = async function () { return canSuggest(); };
   PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = async function () { return true; };
 }

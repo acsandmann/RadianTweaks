@@ -9,7 +9,8 @@
 | `src/dylib/Patches` | The tweaks, one folder each |
 | `src/dylib/Settings` | Adds the Tweaks page to the pages Radian draws |
 | `src/dylib/SafeMode`, `Updates`, `Test`, `DevTools` | What their names say |
-| `src/passkey` | Asks Safari for a passkey, for the Passkeys tweak |
+| `src/passkey` | Asks an approved browser for a passkey, or Safari if there's none, for the Passkeys tweak |
+| `src/passwords` | Talks to Apple Passwords through an approved browser, for the Apple Passwords tweak |
 | `src/radianpatch` | Puts the add-on into Radian, takes it out, and handles updates |
 | `get.sh`, `install.sh` | Install the latest release, or build and install this folder |
 | `radian-cli` | The `radian` command, a changed copy of Ardia's |
@@ -49,7 +50,7 @@ The design follows [DiaTweaks](https://github.com/JaceThings/DiaTweaks). It has 
 Nothing here touches your own Radian. Tests use a separate copy in `build/test`, and only one is open at a time. It stays behind your desktop, except in `tests/passkeys.sh`, which needs it in front for a few seconds.
 
 - `make check` runs without Radian. It tests the patcher on a stand-in app.
-- `make test` tries every tweak, alone and in pairs, in the copy. It also uses the `radian` command on test pages, signs in to a test page with a stand-in for Safari, and has Radian's installer update a stand-in app with tweaks in it.
+- `make test` tries every tweak, alone and in pairs, in the copy. It also uses the `radian` command on test pages, signs in to a test page with a stand-in for `safari-passkey`, and has Radian's installer update a stand-in app with tweaks in it.
 - `scripts/test-copy --open` opens the copy to try things yourself.
 - `scripts/inspect page Tweaks "Hide Add Tab Button"` presses things in Settings and saves pictures of the result.
 

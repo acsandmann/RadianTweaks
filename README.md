@@ -30,7 +30,7 @@ if macOS asks, let <terminal> modify apps: that's how the tweaks get loaded into
 <td><img src="docs/spaces.png" width="240" alt="A dot for each space"></td>
 </tr>
 <tr>
-<td><b>Apple Passwords</b><br>Fills in your logins, and saves new ones. ⇧⌘\ opens the list for a site.</td>
+<td><b>Apple Passwords</b><br>Fills in your logins and verification codes, and saves new logins. ⇧⌘\ opens the list for a site.</td>
 <td><img src="docs/apple-passwords.png" width="240" alt="Saved logins below a field"></td>
 </tr>
 <tr>
@@ -41,8 +41,9 @@ if macOS asks, let <terminal> modify apps: that's how the tweaks get loaded into
 <td><b>Settings Search</b><br>Finds any of Radian's settings. Press ⌘F.</td>
 <td><img src="docs/settings-search.png" width="240" alt="Settings that match a search"></td>
 </tr>
-<tr><td colspan="2"><b>Passkeys</b><br>Sign in with your passkeys from Apple Passwords. A small Safari window asks for them.</td></tr>
+<tr><td colspan="2"><b>Passkeys</b><br>Sign in with your passkeys from Apple Passwords. A small window of another browser asks for them.</td></tr>
 <tr><td colspan="2"><b>Command Line</b><br>Lets agents and scripts use Radian with the <code>radian</code> command. They can be kept to a folder of their own.</td></tr>
+<tr><td colspan="2"><b>Pop Out Videos Only Between Tabs</b><br>Videos stay in their page when you switch to another app.</td></tr>
 <tr><td colspan="2"><b>Add Tab Button at the Bottom</b>, <b>Hide Add Tab Button</b>, <b>Hide Profile Button</b><br>A tidier sidebar.</td></tr>
 </table>
 
@@ -51,7 +52,7 @@ if macOS asks, let <terminal> modify apps: that's how the tweaks get loaded into
 <details>
 <summary><b>Setting up Apple Passwords</b></summary>
 
-- Apple hasn't approved Radian for this yet, so it goes through another browser that is. You need one installed, like Chrome, Brave, Edge or Vivaldi.
+- Apple hasn't approved Radian for this yet, so it goes through another browser that is. You need one installed: Chrome, Edge, Vivaldi, Helium, or any other made from Chromium that Apple has approved. 
 - macOS shows a 6-digit code to type in, once each time you open Radian.
 - Passwords stay in memory for up to two minutes, and are never written to disk.
 - Radian's own **iCloud Passwords** button is hidden while this is on.
@@ -61,8 +62,9 @@ if macOS asks, let <terminal> modify apps: that's how the tweaks get loaded into
 <details>
 <summary><b>Setting up Passkeys</b></summary>
 
-- In Safari's settings, turn on **Advanced > Show features for web developers**, then **Developer > Allow JavaScript from Apple Events**. Any app you allow to control Safari can then run scripts on its pages.
-- Let `safari-passkey` control Safari when macOS asks. If you said no, it's in **System Settings > Privacy & Security > Automation**.
+- With one of the browsers above installed, there's nothing to set up. Helium goes first if you have it. macOS may ask once to let it use your passkeys. It opens with an empty profile that's deleted afterwards, so it never sees your tabs or logins.
+- Without one, a small Safari window asks instead. In Safari's settings, turn on **Advanced > Show features for web developers**, then **Developer > Allow JavaScript from Apple Events**. Any app you allow to control Safari can then run scripts on its pages. Let `safari-passkey` control Safari when macOS asks. If you said no, it's in **System Settings > Privacy & Security > Automation**.
+- Save new passkeys in Passwords when macOS asks where.
 - Passkeys in a frame inside another site don't work. Turn off extensions that do the same thing.
 
 </details>
@@ -101,7 +103,7 @@ The same switches, for your terminal: `radiantweaks list` and so on. If it isn't
 <details>
 <summary><b>Updates and problems</b></summary>
 
-- Radian updates as usual and keeps the tweaks. RadianTweaks updates when Radian quits, unless you turn that off on the Tweaks page.
+- Radian updates as usual and keeps the tweaks. RadianTweaks updates when Radian quits, unless you turn that off on the Tweaks page. **Check Now** there gets a new one right away.
 - After two crashes in a row, Radian opens with every tweak off. If an update breaks a tweak, that one turns itself off and says so.
 - If you didn't let Terminal modify apps, turn it on in **System Settings > Privacy & Security > App Management**.
 - If macOS says **Possible malware, Paste blocked**, that comes up for any command if you rarely use Terminal. [This is what it runs](get.sh). If you trust it, choose **Paste Anyway**.

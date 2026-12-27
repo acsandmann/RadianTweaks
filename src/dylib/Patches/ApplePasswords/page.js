@@ -38,6 +38,7 @@
   let navExplicit = false;
   let fillPending = 0;
   let fillSeq = 0;
+  let fillWorked = false;
   let offerSeq = 0;
   let focusEventSeen = false;
   let lastSaveKey = "";
@@ -569,15 +570,139 @@
       row.appendChild(text);
       registerRow(row, () => {
         removeSuggestion();
+        // The first of two steps only wants a name, so there's no need for the password or Touch ID yet.
+        if (login.username && !isPasswordField(field) && !allInputs(field).some((i) => isPasswordField(i) && isFillable(i))) {
+          setValue(field, login.username);
+          rememberFill(login.username, "");
+          send(JSON.stringify({ type: "picked", username: login.username }));
+          return;
+        }
         fillAnchor = field;
-        const token = ++fillSeq;
-        fillPending = token;
-        ask({ type: "inlineFill", username: login.username }).finally(() => {
-          if (fillPending === token) fillPending = 0;
-        });
+        waitForFill(field, { type: "inlineFill", username: login.username });
       });
       box.appendChild(row);
     }
+  };
+
+  const allInputs = (near) => {
+    const root = near?.getRootNode?.();
+    const inputs = Array.from(document.querySelectorAll("input"));
+    return root && root !== document && root.querySelectorAll ? inputs.concat(...root.querySelectorAll("input")) : inputs;
+  };
+
+  const rememberFill = (username, password) => {
+    const record = { host: location.hostname, username, password, at: Date.now() };
+    lastAutofill = record;
+    setTimeout(() => { if (lastAutofill === record) lastAutofill = null; }, LAST_AUTOFILL_TTL_MS);
+  };
+
+  // macOS can ask for Touch ID, which takes the focus away for a while. The list stays away until there's an answer.
+  const waitForFill = async (field, request) => {
+    const token = ++fillSeq;
+    fillPending = token;
+    fillWorked = false;
+    const { error, filled } = await ask(request);
+    if (fillPending !== token) return;
+    fillPending = 0;
+    const problem = error || (filled && !fillWorked ? "Couldn’t find where to fill this in." : "");
+    if (problem) showProblem(liveField(field), problem);
+  };
+
+  const showProblem = (field, text) => {
+    if (!field?.isConnected) return;
+    const box = buildSuggestionBox(field);
+    const row = makeRow();
+    row.textContent = text;
+    row.style.cursor = "default";
+    row.style.opacity = "0.72";
+    box.appendChild(row);
+    positionBox();
+  };
+
+  // A key, a name, and something about it below.
+  const makeNamedRow = (name, about) => {
+    const row = makeRow();
+    const text = document.createElement("div");
+    text.style.minWidth = "0";
+    const title = document.createElement("div");
+    title.textContent = name;
+    title.style.fontWeight = "500";
+    text.append(title);
+    if (about) {
+      const detail = document.createElement("div");
+      detail.textContent = about;
+      Object.assign(detail.style, { fontSize: "11.5px", opacity: "0.65", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" });
+      text.append(detail);
+    }
+    row.append(keyIconSvg(), text);
+    return row;
+  };
+
+  // Codes from Passwords, Messages and Mail.
+  const CARD_HINT = /\b(cvv|cvc|csc|card|credit|debit)\b/i;
+  const WEAK_CODE_HINT = /\b(code|token|totp|authenticator|pin)\b/i;
+
+  // "sure" for one that says it's for a code, "maybe" for one that could be, and otherwise "".
+  const codeField = (el) => {
+    if (!(el instanceof HTMLInputElement) || !isVisible(el) || el.readOnly || el.disabled) return "";
+    const autocomplete = el.getAttribute("autocomplete") || "";
+    if (OTP_AUTOCOMPLETE.test(autocomplete)) return "sure";
+    const type = (el.type || "text").toLowerCase();
+    const blob = words(attrBlob(el));
+    if (!["text", "tel", "number"].includes(type) || /\bcc-/.test(autocomplete) || CARD_HINT.test(blob)) return "";
+    if (isOtpField(el)) return "sure";
+    const isShort = el.maxLength >= 4 && el.maxLength <= 8;
+    const isNumeric = type !== "text" || ["numeric", "decimal"].includes(el.inputMode);
+    return (isShort || isNumeric) && WEAK_CODE_HINT.test(blob) && !NONLOGIN_HINT.test(blob) ? "maybe" : "";
+  };
+
+  const buildCodeSuggestion = async (field) => {
+    if (field.value) return;
+    const isSure = codeField(field) === "sure";
+    const seq = ++offerSeq;
+    const { locked, codes = [] } = await ask({ type: "codes" });
+    if (seq !== offerSeq || field !== deepActiveElement() || fillPending || field.value) return;
+    if (locked ? !isSure : !codes.length) {
+      if (anchorField === field) removeSuggestion();
+      return;
+    }
+    const box = buildSuggestionBox(field);
+    if (locked) appendUnlockRow(box, field);
+    codes.forEach(({ name, domain, source }, index) => {
+      const row = makeNamedRow("Verification Code", name || domain ? [name, domain].filter(Boolean).join(" — ") : source && `From ${source}`);
+      registerRow(row, () => {
+        removeSuggestion();
+        fillAnchor = field;
+        waitForFill(field, { type: "fillCode", index });
+      });
+      box.appendChild(row);
+    });
+    setActiveNav(0, false);
+    positionBox();
+  };
+
+  // In one field, or a digit in each of several.
+  const fillCode = (field, code) => {
+    if (!field?.isConnected) return false;
+    if (field.maxLength === 1) {
+      const boxes = allInputs(field).filter((i) => i.maxLength === 1 && i.form === field.form && isVisible(i));
+      if (boxes.length < code.length) return false;
+      const start = boxes.length === code.length ? 0 : Math.min(boxes.indexOf(field), boxes.length - code.length);
+      [...code].forEach((digit, i) => { boxes[start + i].focus(); setValue(boxes[start + i], digit); });
+    } else setValue(field, code);
+    return true;
+  };
+
+  const onFillCodeEvent = ({ detail }) => {
+    if (!isSupportedCredentialPage() || !detail?.code || location.hostname.toLowerCase() !== detail.expectedHost) return;
+    fillWorked = fillCode(liveField(fillAnchor || deepActiveElement()), detail.code);
+  };
+
+  const onLookAgainEvent = () => {
+    const field = deepActiveElement();
+    if (!(field instanceof HTMLInputElement) || field.value || fillPending || !isSupportedCredentialPage()) return;
+    if (codeField(field)) buildCodeSuggestion(field);
+    else if (isOfferField(field)) buildOfferSuggestion(field, !isLoginField(field));
   };
 
   const appendSeparator = (box) => {
@@ -642,28 +767,41 @@
     if (seq !== offerSeq || field !== deepActiveElement() || fillPending) return;
     const locked = !!res?.locked;
     const logins = !locked && Array.isArray(res?.logins) ? res.logins : [];
-    if (!res?.ok || (weak && locked) || (!locked && !logins.length && !wantsNew)) {
+    const passkey = !!res?.passkey;
+    if (!res?.ok || !((locked && !weak) || logins.length || wantsNew || passkey)) {
       if (anchorField === field) removeSuggestion();
       return;
     }
     const box = buildSuggestionBox(field);
     if (wantsNew) appendGeneratorOptions(box, field);
-    if (navItems.length && (locked || logins.length)) appendSeparator(box);
-    if (locked) appendUnlockRow(box, field);
-    else appendLoginRows(box, field, logins);
+    if (navItems.length && ((locked && !weak) || logins.length)) appendSeparator(box);
+    if (locked && !weak) appendUnlockRow(box, field);
+    else if (!locked) appendLoginRows(box, field, logins);
+    // Return takes the first row, so it takes a passkey only once someone has moved to it.
+    if (navItems.length) setActiveNav(0, false);
+    if (passkey) {
+      if (navItems.length) appendSeparator(box);
+      const row = makeNamedRow("Use a Passkey…");
+      registerRow(row, () => {
+        removeSuggestion();
+        send(JSON.stringify({ type: "passkey" }));
+      });
+      box.appendChild(row);
+    }
     if (!navItems.length) return removeSuggestion();
-    setActiveNav(0, false);
     positionBox();
   };
 
   // Out of the way for people who type their own, and back if they clear it.
   const onInput = (e) => {
     const field = (e.composedPath ? e.composedPath()[0] : null) || e.target;
-    if (!e.isTrusted || !(field instanceof HTMLInputElement) || !isNewPassword(field)) return;
+    if (!e.isTrusted || !(field instanceof HTMLInputElement)) return;
+    const wantsCode = !!codeField(field);
+    if (!wantsCode && !isNewPassword(field)) return;
     if (field.value) {
       offerSeq++;
       if (anchorField === field) removeSuggestion();
-    } else if (!suggestionEl) buildOfferSuggestion(field);
+    } else if (!suggestionEl) (wantsCode ? buildCodeSuggestion : buildOfferSuggestion)(field);
   };
 
   // Native -> page events (delivered inside our isolated world).
@@ -671,16 +809,20 @@
     const expectedHost = typeof detail?.expectedHost === "string" ? detail.expectedHost.toLowerCase() : "";
     if (!isSupportedCredentialPage() || !expectedHost || location.hostname.toLowerCase() !== expectedHost) return;
     const filled = fillCredentials(detail.username, detail.password, liveField(fillAnchor || deepActiveElement()));
+    fillWorked = filled;
     if (filled) {
       removeSuggestion();
-      const record = { host: location.hostname, username: detail.username, password: detail.password, at: Date.now() };
-      lastAutofill = record;
-      setTimeout(() => { if (lastAutofill === record) lastAutofill = null; }, LAST_AUTOFILL_TTL_MS);
+      rememberFill(detail.username, detail.password);
     }
   };
 
   const onUnlockedEvent = () => {
     const target = liveField(fillAnchor) || deepActiveElement();
+    if (codeField(target)) {
+      target.focus();
+      buildCodeSuggestion(target);
+      return;
+    }
     if (target instanceof HTMLInputElement && isOfferField(target)) {
       target.focus();
       buildOfferSuggestion(target, !isLoginField(target));
@@ -709,6 +851,12 @@
     const field = (e.composedPath ? e.composedPath()[0] : null) || e.target;
     if (field instanceof HTMLInputElement && field.type === "password") everPassword.add(field);
     if (fillPending || !(field instanceof HTMLInputElement)) return;
+    if (codeField(field)) {
+      if (!isSupportedCredentialPage()) return;
+      if (anchorField === field && suggestionEl) positionBox();
+      else buildCodeSuggestion(field);
+      return;
+    }
     const strong = isLoginField(field);
     if (!strong && !isIdentifierFallbackField(field)) return;
     if (!isSupportedCredentialPage()) return;
@@ -788,7 +936,7 @@
     const target = (e.composedPath ? e.composedPath()[0] : null) || e.target;
     if (suggestionEl && suggestionEl.contains(target)) return;
     const field = fieldForTarget(target);
-    if (field && isOfferField(field) && (!suggestionEl || anchorField !== field)) {
+    if (field && (codeField(field) || isOfferField(field)) && (!suggestionEl || anchorField !== field)) {
       setTimeout(() => {
         if (deepActiveElement() === field && (!suggestionEl || anchorField !== field)) {
           onFocusIn({ target: field, composedPath: () => [field] });
@@ -912,6 +1060,8 @@
   };
 
   addEventListener("rtPasswordsFill", onFillEvent);
+  addEventListener("rtPasswordsFillCode", onFillCodeEvent);
+  addEventListener("rtPasswordsLookAgain", onLookAgainEvent);
   addEventListener("rtPasswordsUnlocked", onUnlockedEvent);
   window.addEventListener("focus", onWindowFocus);
   window.addEventListener("resize", positionBox, true);
@@ -943,6 +1093,8 @@
     onStop(() => {
       removeSuggestion();
       removeEventListener("rtPasswordsFill", onFillEvent);
+      removeEventListener("rtPasswordsFillCode", onFillCodeEvent);
+      removeEventListener("rtPasswordsLookAgain", onLookAgainEvent);
       removeEventListener("rtPasswordsUnlocked", onUnlockedEvent);
       window.removeEventListener("focus", onWindowFocus);
       window.removeEventListener("resize", positionBox, true);

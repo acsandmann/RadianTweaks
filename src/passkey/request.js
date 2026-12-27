@@ -1,6 +1,6 @@
-// Runs in the small Safari window, which belongs to the site that asked. main.swift puts the request in
-// place of REQUEST and reads window.answer until there is one.
-(({ kind, origin, publicKey }) => {
+// Runs in the small window, which belongs to the site that asked. main.swift puts the request in place of REQUEST,
+// and whether passkeys that the browser keeps for itself are lost. The answer is in window.answer once there is one.
+(({ kind, origin, publicKey }, keepsNothing) => {
   const encode = (value) => {
     let text = "";
     const bytes = ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : new Uint8Array(value);
@@ -27,6 +27,10 @@
       found.transports = response.getTransports();
       found.authenticatorData = encode(response.getAuthenticatorData());
       found.publicKeyAlgorithm = response.getPublicKeyAlgorithm();
+      // Someone can still pick the browser itself over Apple Passwords. Its passkey would be gone with its profile,
+      // so the site must never hear of it. One that's saved in Apple Passwords says it can be on several devices.
+      const isKept = authenticatorAttachment !== "platform" || new Uint8Array(response.getAuthenticatorData())[32] & 8;
+      if (keepsNothing && !isKept) throw new DOMException("The passkey has to be saved in Passwords.", "NotAllowedError");
       const key = response.getPublicKey();
       if (key) found.publicKey = encode(key);
     }
@@ -34,7 +38,15 @@
   };
 
   document.title = `${kind === "get" ? "Sign in to" : "Create a passkey for"} ${new URL(origin).host}`;
-  navigator.credentials[kind]({ publicKey: unpack(publicKey) }).then(
-    (credential) => (window.answer = { credential: read(credential) }),
-  ).catch(({ name, message }) => (window.answer = { error: { name, message } }));
+  const options = unpack(publicKey);
+  // Straight to Apple Passwords, unless the site has a wish of its own.
+  if (kind === "get" && !options.allowCredentials?.length && !options.hints?.length) options.hints = ["client-device"];
+  const controller = new AbortController();
+  window.stopAsking = () => controller.abort();
+  return navigator.credentials[kind]({ publicKey: options, signal: controller.signal }).then(
+    (credential) => ({ credential: read(credential) }),
+  ).catch(({ name, message }) => ({ error: { name, message } })).then((answer) => {
+    window.answer = answer;
+    return JSON.stringify(answer);
+  });
 })(REQUEST)

@@ -2,11 +2,12 @@
 // whoever is using this Mac, while Radian thinks it's in front. Turned on by RT_BACKGROUND=1. With
 // RT_BACKGROUND=inactive Radian knows that another app is in front, and with RT_BACKGROUND=covered also that nobody
 // can see its windows, like when another app is fullscreen.
-#import <AppKit/AppKit.h>
+#import "DevTools/DevTools.h"
 #import <Carbon/Carbon.h>
 #import <objc/runtime.h>
 
 static __weak NSWindow *sKey;
+static BOOL sLeft;
 
 static void Replace(Class class, SEL selector, id block) {
     Method method = class_getInstanceMethod(class, selector);
@@ -27,6 +28,11 @@ static void SetKey(NSWindow *window) {
     if (old) [old resignKeyWindow], [old resignMainWindow];
     [window becomeKeyWindow];
     [window becomeMainWindow];
+}
+
+void RTLeaveApp(BOOL leave) {
+    sLeft = leave;
+    [NSNotificationCenter.defaultCenter postNotificationName:leave ? NSApplicationDidResignActiveNotification : NSApplicationDidBecomeActiveNotification object:NSApp];
 }
 
 __attribute__((constructor)) static void Background(void) {
@@ -53,7 +59,7 @@ __attribute__((constructor)) static void Background(void) {
     Replace(window, @selector(occlusionState), ^NSWindowOcclusionState(NSWindow *self) { return NSWindowOcclusionStateVisible; });
     if (!strcmp(getenv("RT_BACKGROUND"), "inactive")) return;
 
-    Replace(app, @selector(isActive), ^BOOL(id self) { return YES; });
+    Replace(app, @selector(isActive), ^BOOL(id self) { return !sLeft; });
     Replace(app, @selector(keyWindow), ^NSWindow *(id self) { return sKey; });
     Replace(app, @selector(mainWindow), ^NSWindow *(id self) { return sKey; });
     Replace(window, @selector(orderFrontRegardless), ^(NSWindow *self) { [self orderWindow:NSWindowAbove relativeTo:0]; });

@@ -19,6 +19,7 @@ static NSString *TextIn(NSView *view) {
 
 static BOOL Press(NSView *view, NSString *name) {
     if ([view isKindOfClass:NSSwitch.class]) return [view.accessibilityLabel isEqualToString:name] && ([(NSSwitch *)view performClick:nil], YES);
+    if ([view isKindOfClass:NSButton.class] && [[(NSButton *)view title] isEqualToString:name]) return [(NSButton *)view performClick:nil], YES;
     for (NSView *sub in view.subviews.reverseObjectEnumerator) if (!sub.hidden && Press(sub, name)) return YES;
     if (![TextIn(view) isEqualToString:name]) return NO;
     return [view accessibilityPerformPress];
@@ -48,6 +49,12 @@ static BOOL Choose(NSString *title, NSMenu *menu) {
     return NO;
 }
 
+static NSWindow *Popup(void) {
+    for (NSWindow *window in NSApp.windows)
+        if (window.visible && [NSStringFromClass(window.class) hasSuffix:@"AlertPanel"]) return window;
+    return nil;
+}
+
 static NSWindow *Settings(void) {
     for (NSWindow *window in NSApp.windows)
         if (window.visible && [NSStringFromClass(window.class) containsString:@"SettingsWindow"]) return window;
@@ -68,6 +75,11 @@ static void Film(NSView *root, NSMutableString *out) {
                 CALayer *layer = view.layer.presentationLayer;
                 if ([name hasSuffix:moving] && !view.hiddenOrHasHiddenAncestor)
                     [out appendFormat:@" %@(%.0f,%.0f a%.2f s%.2f)", [moving substringFromIndex:[moving hasPrefix:@"Settings"] ? 8 : 0], layer.frame.origin.x, layer.frame.origin.y, layer.opacity, layer.transform.m11];
+            }
+            if ([name hasSuffix:@"SettingsButton"] && !view.hiddenOrHasHiddenAncestor && view.window.isVisible) {
+                [out appendFormat:@" Button(%.1f a%.2f", view.layer.presentationLayer.frame.size.width, view.layer.presentationLayer.opacity];
+                for (NSView *title in view.subviews) if ([title isKindOfClass:NSTextField.class] && !title.hidden) [out appendFormat:@" '%@' a%.2f", [(NSTextField *)title stringValue], title.layer.presentationLayer.opacity];
+                [out appendString:@")"];
             }
             if ([view isKindOfClass:NSClipView.class] && NSWidth(view.frame) < 300) [out appendFormat:@" rows(%.1f)", -view.layer.presentationLayer.bounds.origin.y + view.subviews.firstObject.layer.presentationLayer.affineTransform.ty];
             for (NSView *sub in view.subviews) weak(sub);
@@ -251,7 +263,7 @@ __attribute__((constructor)) static void Inspect(void) {
         if (!names.count) return [timer invalidate], Finish(path);
         if ([names.firstObject hasPrefix:@"shot:"])
             // One that starts with "browser" is of that window.
-            [[NSString stringWithFormat:@"%ld %@\n", ([names.firstObject hasPrefix:@"shot:browser"] ? BrowserWindow() : [names.firstObject hasPrefix:@"shot:other"] ? OtherWindow() : window).windowNumber, [names.firstObject substringFromIndex:5]] writeToFile:shot atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            [[NSString stringWithFormat:@"%ld %@\n", ([names.firstObject hasPrefix:@"shot:popup"] ? Popup() : [names.firstObject hasPrefix:@"shot:browser"] ? BrowserWindow() : [names.firstObject hasPrefix:@"shot:other"] ? OtherWindow() : window).windowNumber, [names.firstObject substringFromIndex:5]] writeToFile:shot atomically:YES encoding:NSUTF8StringEncoding error:nil];
         else if ([names.firstObject isEqual:@"window:close"]) [window close];
         else if ([names.firstObject isEqual:@"browser:close"]) [BrowserWindow() close];
         else if ([names.firstObject hasPrefix:@"click:"]) Click([names.firstObject substringFromIndex:6]);
@@ -290,6 +302,7 @@ __attribute__((constructor)) static void Inspect(void) {
             if (tries > 20) [problems appendFormat:@"RT: can't choose %@\n", names.firstObject];
             tries = 0;
         }
+        else if ([names.firstObject hasPrefix:@"app:"]) RTLeaveApp([names.firstObject isEqual:@"app:leave"]);
         else if ([names.firstObject hasPrefix:@"open:"])
             for (NSString *url in [[names.firstObject substringFromIndex:5] componentsSeparatedByString:@" "]) [NSApp.delegate application:NSApp openURLs:@[ [NSURL URLWithString:url] ]];
         else if ([names.firstObject hasPrefix:@"scroll:"]) Scroll(window.contentView, [[names.firstObject substringFromIndex:7] doubleValue]);
@@ -308,7 +321,7 @@ __attribute__((constructor)) static void Inspect(void) {
             [window sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagFunction | NSEventModifierFlagNumericPad
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil characters:text charactersIgnoringModifiers:text
                 isARepeat:NO keyCode:key == NSUpArrowFunctionKey ? 126 : 125]];
-        } else if (!Press((window.attachedSheet ?: window).contentView, names.firstObject)) [problems appendFormat:@"RT: nothing called %@\n", names.firstObject];
+        } else if (!Press((Popup() ?: window.attachedSheet ?: window).contentView, names.firstObject)) [problems appendFormat:@"RT: nothing called %@\n", names.firstObject];
         wait = [names.firstObject hasPrefix:@"open:"] ? 7 : [names.firstObject hasPrefix:@"film:"] || [names.firstObject hasPrefix:@"drag:"] ? 5 : 2;
         [names removeObjectAtIndex:0];
     }];

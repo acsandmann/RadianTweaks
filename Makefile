@@ -43,13 +43,13 @@ build/radianpatch: $(wildcard src/radianpatch/*) Makefile
 # macOS asks people to let this one control Safari, so it's signed for that, and nothing can be loaded into it.
 build/safari-passkey: $(wildcard src/passkey/*) Makefile
 	@mkdir -p build
-	swiftc -target $(TARGET) -swift-version 5 -O $(call embed,__safari_js,src/passkey/safari.js) -o $@ src/passkey/main.swift
+	swiftc -target $(TARGET) -swift-version 5 -O -module-name RadianPasskey $(call embed,__request_js,src/passkey/request.js) -o $@ $(filter %.swift,$^)
 	codesign --force --sign - --identifier com.radiantweaks.safari-passkey --options runtime --entitlements src/passkey/entitlements.plist $@
 
 # Brokers stdio to Apple's PasswordManagerBrowserExtensionHelper through an entitled Chromium browser.
 build/apple-passwords: $(wildcard src/passwords/*) Makefile
 	@mkdir -p build
-	clang $(CFLAGS) -framework Foundation -framework Security -o $@ src/passwords/main.m
+	clang $(CFLAGS) -framework CoreServices -framework Foundation -framework Security -o $@ src/passwords/main.m
 	codesign --force --sign - --identifier com.radiantweaks.apple-passwords $@
 
 # The radian command, with the version of RadianTweaks.

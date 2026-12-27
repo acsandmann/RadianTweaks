@@ -3,7 +3,7 @@
 # Opens Settings in the test copy, presses each step by name, then saves build/test/<name>.png
 # (Settings), <name>-browser.png and <name>.txt (every view).
 #   shot:<file>     saves build/test/<file>.png at that point; shot:browser<file> of the browser window,
-#                   shot:other<file> of the other one
+#                   shot:other<file> of the other one, shot:popup<file> of an alert
 #   point:<x>,<y>   puts the pointer there in the browser window, for its views
 #   list:<points>   scrolls the tabs; wheel:<x>,<y>,<points> scrolls with two fingers there
 #   js:<script>     runs a script in every tab; wait:<seconds>
@@ -13,6 +13,7 @@
 #   open:<urls>     opens pages
 #   film:<row>      switches to a row and records the animation
 #   browser:close   closes the browser window
+#   app:leave       makes Radian think you went to another app, until app:return
 #   key:up key:down key:return key:escape window:close appearance scroll:<points>
 #   menu:<title>    chooses a menu item
 #   drag:A>C+10     drags tab A to 10 points below the middle of tab C

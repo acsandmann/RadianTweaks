@@ -162,6 +162,15 @@ import Foundation
         ], mru: ["c", "a"])
         check(ordered.map(\.username) == ["c", "a", "b"], "orders logins by MRU")
 
+        // Like x.com, where the first entry can be one with no password.
+        let entries: [[String: Any]] = [["USR": "bo", "sites": ["x.com"]], ["USR": "bob", "PWD": "no", "sites": ["x.com"]],
+                                        ["USR": "bo", "PWD": "old", "sites": ["twitter.com"]], ["USR": "Bo", "PWD": "yes", "sites": ["x.com"]]]
+        func pick(_ entries: [[String: Any]]) -> String? { PasswordsHelperLogic.pickEntry(entries, username: "bo", host: "x.com")?["PWD"] as? String }
+        check(pick(entries) == "yes", "fills in the entry of this site that has a password")
+        check(pick(Array(entries.prefix(3))) == "old", "falls back to the same account on a related site")
+        check(pick(Array(entries.prefix(2))) == nil, "never fills in someone else's password")
+        check(SavedCode(["source": "totp", "username": "bo"])?.isGenerated == true && SavedCode(["source": "Messages"]) == nil && SavedCode(["code": 123_456])?.code == "123456", "reads codes")
+
         check(PasswordsHelperLogic.pickSaveTarget(host: "ex.com", existing: ["alice"], detected: "alice", generated: false, newPwCtx: false, mru: []) == nil, "skips save on plain re-login")
         check(PasswordsHelperLogic.pickSaveTarget(host: "ex.com", existing: ["alice"], detected: "alice", generated: true, newPwCtx: true, mru: []) == "alice", "saves update on generated password")
         check(PasswordsHelperLogic.pickSaveTarget(host: "ex.com", existing: ["alice", "bob"], detected: "", generated: false, newPwCtx: true, mru: ["bob"]) == "bob", "attaches reset without username to MRU account")
