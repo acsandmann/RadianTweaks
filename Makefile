@@ -54,7 +54,7 @@ $(BUN):
 	scripts/get-bun
 
 # Everything that runs without Radian.
-check: check-patches check-cli check-safe-mode check-install check-setup check-releases check-check-radian check-update-radian
+check: check-patches check-cli check-safe-mode check-trees check-install check-setup check-releases check-check-radian check-update-radian
 
 check-patches: build/patches.json
 	@scripts/check-patches
@@ -65,11 +65,18 @@ check-cli:
 check-safe-mode: build/safe-mode
 	@$<
 
+check-trees: build/trees
+	@$<
+
 check-install check-setup check-releases check-check-radian check-update-radian: check-%: build/radianpatch
 	@tests/radianpatch.sh $*
 
 build/safe-mode: tests/safe-mode.m src/dylib/SafeMode/SafeMode.m $(HEADERS)
 	clang $(CFLAGS) -framework AppKit -o $@ $(filter %.m,$^)
+
+build/trees: tests/trees.swift src/dylib/Patches/TabTrees/Forest.swift
+	@mkdir -p build
+	swiftc -target $(TARGET) -swift-version 5 -parse-as-library -o $@ $^
 
 # Every tweak in every pair, in a separate copy of Radian, and an update with Radian's own installer.
 test: all build/Inspect.dylib
@@ -89,4 +96,4 @@ patch:
 clean:
 	rm -rf build cli/target
 
-.PHONY: all test patch check check-patches check-cli check-safe-mode check-install check-setup check-releases check-check-radian check-update-radian clean
+.PHONY: all test patch check check-patches check-cli check-safe-mode check-trees check-install check-setup check-releases check-check-radian check-update-radian clean

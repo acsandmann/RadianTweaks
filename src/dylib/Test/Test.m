@@ -32,6 +32,7 @@ static void Finish(NSString *path, NSMutableArray *problems, NSUInteger scenario
         if (RTPatches[i]->unavailable) [problems addObject:[NSString stringWithFormat:@"%@ needs something this Radian doesn't have", RTPatches[i]->key]];
         else if (RTPatches[i]->hides && !RTViews(RTPatches[i]->hides).count) [unseen addObject:RTPatches[i]->key];
     }
+    if (!RTTrees.hasTrees) [problems addObject:@"the tabs aren't in a tree anymore, so this didn't test that"];
     if (!RTPage.isSupported) [problems addObject:@"the Tweaks page doesn't work with this Radian's settings"];
     if (RTSafeMode) [problems addObject:@"safe mode is on"];
     BOOL compact = NO;
@@ -84,7 +85,13 @@ void RTInstallTest(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         // Gives Radian time to open its window.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            Next(Scenarios(), 0, [NSMutableArray array], path);
+            // Enough tabs for a tree with another in it.
+            for (int i = 0; i < 4; i++) [NSApp.delegate application:NSApp openURLs:@[ [NSURL URLWithString:@"about:blank"] ]];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                RTSetPatch(RTPatchNamed(@"tabTrees"), YES);  // or its own would replace them
+                [RTTrees plant];
+                Next(Scenarios(), 0, [NSMutableArray array], path);
+            });
         });
     }];
 }

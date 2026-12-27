@@ -22,5 +22,9 @@
 #define RTRadianSettingsSection "SettingsSectionView"
 // A tab's side of the browser engine.
 #define RTRadianSession "CEFSession"
+// A window's tabs and what's selected.
+#define RTRadianWindowModel "BrowserWindowModel"
+// What takes the clicks and drags on a tab.
+#define RTRadianTabInput "TabOrganizationInteraction.InteractionView"
 // Its name for a value its views read.
 #define RTRadianInstallUpdate "availableBrowserUpdate"

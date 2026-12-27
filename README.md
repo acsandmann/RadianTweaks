@@ -10,7 +10,7 @@ Unofficial, and not affiliated with Lustral Studio. Needs Apple silicon and macO
 2. Open **Terminal** (press ⌘Space and type its name), paste this and press Return:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/super-original/RadianTweaks/main/get.sh | sh
+   curl -fsSL https://raw.githubusercontent.com/acsandmann/RadianTweaks/main/get.sh | sh
    ```
 
 Radian closes and opens again on its new Tweaks page, in **Radian > Settings > Tweaks**. Every tweak starts off.
@@ -84,7 +84,7 @@ If the Tweaks page is gone, run the line from [Install](#install) again. Your ch
 This needs Apple's developer tools (`xcode-select --install`), and [Rust](https://rustup.rs) for the `radiantweaks` command:
 
 ```sh
-git clone https://github.com/super-original/RadianTweaks.git
+git clone https://github.com/acsandmann/RadianTweaks.git
 cd RadianTweaks
 ./install.sh
 ```

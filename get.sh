@@ -1,13 +1,13 @@
 #!/bin/sh
 # Installs the latest RadianTweaks release. Run it again any time to repair it.
-#   curl -fsSL https://raw.githubusercontent.com/super-original/RadianTweaks/main/get.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/acsandmann/RadianTweaks/main/get.sh | sh
 # To build it yourself instead, use install.sh.
 set -eu
 die() { echo "$1" >&2; exit 1; }
 
 # In a function, so that nothing runs if only part of this arrives.
 main() {
-    releases=https://github.com/super-original/RadianTweaks/releases
+    releases=https://github.com/acsandmann/RadianTweaks/releases
     [ -z "${RADIANPATCH_HOME:-}" ] || releases=${RADIANPATCH_RELEASES:-$releases}  # for tests
 
     [ "$(id -u)" -ne 0 ] || die "Don't use sudo. RadianTweaks installs into your own account."
