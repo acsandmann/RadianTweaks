@@ -306,6 +306,7 @@ import AppKit
                 if row.frame.minX - left != (hasTrees ? inset(shape.depths[index], in: view) : 0) { return "a tab isn't as far to the right as its tree says" }
                 if row.isHidden != isHidden { return isHidden ? "a tab in a closed tree is showing" : "a tab is hidden" }
                 if row.subviews.contains(where: { $0 is TreeArrow }) != (isOn && shape.hasTree[index]) { return "a tab has the wrong arrow" }
+                if let highlight = RTObject(row, "surface") as? NSView, highlight.superview === view, highlight.frame != RTTabFrame(row) { return "a tab's highlight isn't as wide as the list" }
                 if isHidden { continue }
                 if row.frame.minY < bottom - 0.5 { return "a tab is on top of another" }
                 bottom = row.frame.maxY

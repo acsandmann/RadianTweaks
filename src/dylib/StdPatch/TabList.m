@@ -134,7 +134,7 @@ static void Move(CGFloat moved, CGFloat inset, void (^move)(void)) {
     sInset = insetBefore;
 }
 
-/// The highlight is as wide as the list, also when the tab isn't.
+/// The highlight is as wide as the list, also when the tab isn't. It shares the tab's place.
 static void Widen(NSView *tab) {
     RTPlace *place = Known(tab);
     if (!place || !place->isTab || !sLook) return;
@@ -143,6 +143,7 @@ static void Widen(NSView *tab) {
     NSRect wide = tab.frame;
     wide.origin.x -= place->inset;
     wide.size.width += place->inset;
+    if (!objc_getAssociatedObject(artwork, kPlace)) objc_setAssociatedObject(artwork, kPlace, place, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!NSEqualRects(artwork.frame, wide)) artwork.frame = wide;
     [CATransaction begin];
     CATransaction.disableActions = YES;
@@ -153,6 +154,31 @@ static void Widen(NSView *tab) {
         layer.frame = frame;
     }
     [CATransaction commit];
+}
+
+/// Radian puts the highlight where the tab is in more ways than can be hooked, so it's kept in the list's full width itself.
+static void HookArtwork(void) {
+    __block void (*setOrigin)(id, SEL, NSPoint);
+    setOrigin = (void *)RTHook(RTRadianTabArtwork, @selector(setFrameOrigin:), imp_implementationWithBlock(^(NSView *artwork, NSPoint origin) {
+        RTPlace *place = sLook ? Known(artwork) : nil;
+        if (place) origin.x = NSMinX(place->rect);
+        setOrigin(artwork, @selector(setFrameOrigin:), origin);
+    }));
+    __block void (*setSize)(id, SEL, NSSize);
+    setSize = (void *)RTHook(RTRadianTabArtwork, @selector(setFrameSize:), imp_implementationWithBlock(^(NSView *artwork, NSSize size) {
+        RTPlace *place = sLook ? Known(artwork) : nil;
+        if (place) size.width = NSWidth(place->rect);
+        setSize(artwork, @selector(setFrameSize:), size);
+    }));
+    __block void (*setFrame)(id, SEL, NSRect);
+    setFrame = (void *)RTHook(RTRadianTabArtwork, @selector(setFrame:), imp_implementationWithBlock(^(NSView *artwork, NSRect rect) {
+        RTPlace *place = sLook ? Known(artwork) : nil;
+        if (place) {
+            rect.origin.x = NSMinX(place->rect);
+            rect.size.width = NSWidth(place->rect);
+        }
+        setFrame(artwork, @selector(setFrame:), rect);
+    }));
 }
 
 static void ChangedSoon(NSView *list);
@@ -194,6 +220,16 @@ static void HookPlaces(const char *name) {
 }
 
 static void HookTabs(void) {
+    HookArtwork();
+    // The pointer is also on the tab when it's left of it, on the highlight.
+    __block NSPoint (*from)(id, SEL, NSPoint, id);
+    from = (void *)RTHook(RTRadianTabRow, @selector(convertPoint:fromView:), imp_implementationWithBlock(^NSPoint(NSView *tab, NSPoint point, NSView *view) {
+        BOOL asked = sLook && CALLED_BY_RADIAN;
+        point = from(tab, @selector(convertPoint:fromView:), point, view);
+        RTPlace *place = asked ? Known(tab) : nil;
+        if (place && point.x < 0 && point.x >= -place->inset) point.x = 0;
+        return point;
+    }));
     // Radian shows every tab again whenever the list changes, in a way that can't be hooked itself.
     __block void (*shown)(id, SEL);
     shown = (void *)RTHook(RTRadianTabRow, @selector(viewDidUnhide), imp_implementationWithBlock(^(NSView *tab) {
@@ -372,6 +408,7 @@ static void Put(NSView *view, BOOL still) {
     BOOL narrower = NSWidth(target) != NSWidth(view.frame);
     if (!NSEqualRects(view.frame, target)) view.frame = target;
     if (narrower && place->isTab) [view layoutSubtreeIfNeeded];
+    Widen(view);
     CGFloat thought = place->moved;
     place->moved = 0;
     place->last = target;
