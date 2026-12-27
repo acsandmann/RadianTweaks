@@ -22,6 +22,17 @@
 #define RTRadianSettingsSection "SettingsSectionView"
 // Its own button for passwords, over a page's password field.
 #define RTRadianPasswordButton "ShellPasswordSuggestionView"
+// The menu for the page you're on, and a row of it.
+#define RTRadianPageMenu "SiteConfigurationMenuView"
+#define RTRadianPageMenuRow "SiteConfigurationRowView"
+// A switch that a whole row works.
+#define RTRadianSwitchRow "NativeSwitchRow"
+// What a popover shows, which is part of a longer name, and the text in the page menu.
+#define RTRadianPopoverContent "PopoverHostingView"
+#define RTRadianText "PixelAlignedTextLayer"
+// What's behind the buttons above a page, and the blur in it.
+#define RTRadianToolbar "ShellToolbarSurfaceView"
+#define RTRadianToolbarBlur "CustomBackdropBlur.BackdropView"
 // Pops the video out when you switch apps.
 #define RTRadianVideoPopOut "AppSwitchPictureInPicture"
 // A tab's side of the browser engine.

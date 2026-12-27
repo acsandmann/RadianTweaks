@@ -28,6 +28,15 @@ NS_ASSUME_NONNULL_BEGIN
 
 BOOL RTHasWebPages(void);
 
+/// Calls this each time a tab shows another page, before it's drawn, and when a new tab starts loading its first. The
+/// browser says which, not the page.
+void RTWatchPages(void (^shows)(int tab, NSString *url));
+/// What the open tabs show, by number.
+NSDictionary<NSNumber *, NSString *> *RTPageURLs(void);
+/// Keeps a DevTools setting on for a tab, whatever it shows, and for the frames from other sites in it. Nil turns it off,
+/// which has to be what the message does without parameters.
+void RTKeepSetting(int tab, NSString *method, NSDictionary *_Nullable parameters);
+
 /// Runs a script in every page's main world, before the page's own scripts, top frame only.
 /// received gets nil when the page is gone. failed is called if Radian's browser engine turns out to be different.
 RTWebScript *RTInstallPageScript(NSString *function, void (^received)(RTWebPage *page, NSString *_Nullable text), void (^failed)(void));

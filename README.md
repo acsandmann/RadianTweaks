@@ -38,6 +38,10 @@ if macOS asks, let <terminal> modify apps: that's how the tweaks get loaded into
 <td><img src="docs/strong-password.png" width="240" alt="Suggested passwords below a field"></td>
 </tr>
 <tr>
+<td><b>Adaptive Dark Mode</b><br>Like Safari's. Darkens light websites while your Mac is in dark mode. Turn it on for each in the menu by the address, or for all of them.</td>
+<td><img src="docs/adaptive-dark-mode.png" width="240" alt="The switch in the page menu"></td>
+</tr>
+<tr>
 <td><b>Settings Search</b><br>Finds any of Radian's settings. Press ⌘F.</td>
 <td><img src="docs/settings-search.png" width="240" alt="Settings that match a search"></td>
 </tr>

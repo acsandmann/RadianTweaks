@@ -52,6 +52,8 @@ static BOOL Choose(NSString *title, NSMenu *menu) {
 static NSWindow *Popup(void) {
     for (NSWindow *window in NSApp.windows)
         if (window.visible && [NSStringFromClass(window.class) hasSuffix:@"AlertPanel"]) return window;
+    for (NSWindow *window in NSApp.windows)
+        if (window.visible && [NSStringFromClass(window.class) hasSuffix:@"PopoverPanel"]) return window;
     return nil;
 }
 
@@ -112,11 +114,14 @@ static NSString *TabName(NSView *tab) {
 }
 
 /// "x,y" from the top left of the browser window, or the middle of a tab, or below it: "Name+10".
+/// From the top left of a window.
+static NSPoint PlaceIn(NSWindow *window, NSString *place) {
+    NSPoint point = NSPointFromString([NSString stringWithFormat:@"{%@}", place]);
+    return NSMakePoint(point.x, NSHeight(window.frame) - point.y);
+}
+
 static NSPoint PlaceNamed(NSString *place) {
-    if ([place containsString:@","]) {
-        NSPoint point = NSPointFromString([NSString stringWithFormat:@"{%@}", place]);
-        return NSMakePoint(point.x, NSHeight(BrowserWindow().frame) - point.y);
-    }
+    if ([place containsString:@","]) return PlaceIn(BrowserWindow(), place);
     if ([place isEqual:@"Add Tab"])
         for (NSView *button in RTViews(RTRadianAddTabRow)) if (button.window == BrowserWindow()) return [button convertPoint:NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds)) toView:nil];
     NSScanner *scanner = [NSScanner scannerWithString:place];
@@ -151,11 +156,9 @@ static void Areas(NSView *view, NSPoint point, NSMutableArray<NSTrackingArea *> 
     for (NSView *sub in view.subviews) Areas(sub, point, areas);
 }
 
-/// Moves the pointer to a place in the browser window, for everything there that follows it, like macOS does. The real one stays where it is.
-static void PointAt(NSString *place) {
+/// Moves the pointer to a place in a window, for everything there that follows it, like macOS does. The real one stays where it is.
+static void PointAt(NSWindow *window, NSPoint point) {
     static NSArray<NSTrackingArea *> *last;
-    NSWindow *window = BrowserWindow();
-    NSPoint point = PlaceNamed(place);
     NSMutableArray<NSTrackingArea *> *areas = [NSMutableArray array];
     Areas(window.contentView, point, areas);
     void (^cross)(NSTrackingArea *, NSEventType) = ^(NSTrackingArea *area, NSEventType type) {
@@ -276,7 +279,9 @@ __attribute__((constructor)) static void Inspect(void) {
                 [clip scrollToPoint:NSMakePoint(0, MIN([[names.firstObject substringFromIndex:5] doubleValue], NSHeight(list.frame) - NSHeight(clip.bounds)))];
                 [(NSScrollView *)clip.superview reflectScrolledClipView:clip];
             }
-        } else if ([names.firstObject hasPrefix:@"point:"]) PointAt([names.firstObject substringFromIndex:6]);
+        } else if ([names.firstObject hasPrefix:@"point:"]) PointAt(BrowserWindow(), PlaceNamed([names.firstObject substringFromIndex:6]));
+        else if ([names.firstObject hasPrefix:@"popup-point:"]) PointAt(Popup(), PlaceIn(Popup(), [names.firstObject substringFromIndex:12]));
+        else if ([names.firstObject hasPrefix:@"popup-click:"]) ClickAt(Popup(), PlaceIn(Popup(), [names.firstObject substringFromIndex:12]));
         else if ([names.firstObject hasPrefix:@"js:"]) RunScript([names.firstObject substringFromIndex:3]);
         else if ([names.firstObject hasPrefix:@"wait:"]) {
             wait = [[names.firstObject substringFromIndex:5] doubleValue] * 4;

@@ -3,11 +3,12 @@
 # Opens Settings in the test copy, presses each step by name, then saves build/test/<name>.png
 # (Settings), <name>-browser.png and <name>.txt (every view).
 #   shot:<file>     saves build/test/<file>.png at that point; shot:browser<file> of the browser window,
-#                   shot:other<file> of the other one, shot:popup<file> of an alert
+#                   shot:other<file> of the other one, shot:popup<file> of an alert or a menu like the page's
 #   point:<x>,<y>   puts the pointer there in the browser window, for its views
 #   list:<points>   scrolls the tabs; wheel:<x>,<y>,<points> scrolls with two fingers there
 #   js:<script>     runs a script in every tab; wait:<seconds>
 #   click:<x>,<y>   clicks in the browser window; tap:<x>,<y> in Settings
+#   popup-click:<x>,<y>, popup-point:<x>,<y>   the same in an alert or menu
 #   press:<x>,<y>   only holds the button down there, until release:<x>,<y>
 #   type:<text>     types into Settings; type:cmd-f is a shortcut
 #   open:<urls>     opens pages

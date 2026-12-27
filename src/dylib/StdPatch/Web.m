@@ -62,6 +62,8 @@
     NSString *topURL;
     NSMutableDictionary<NSString *, NSString *> *frameURLs;  // frameId -> browser-verified URL
     NSMapTable<RTWebScript *, RTScriptSlot *> *slots;
+    NSMutableDictionary<NSString *, NSDictionary *> *settings;  // by method
+    NSMutableSet<NSString *> *sessions;  // of the frames they were sent to
 }
 @end
 @implementation RTTab
@@ -69,6 +71,8 @@
     if ((self = [super init])) {
         frameURLs = [NSMutableDictionary dictionary];
         slots = [NSMapTable strongToStrongObjectsMapTable];
+        settings = [NSMutableDictionary dictionary];
+        sessions = [NSMutableSet set];
     }
     return self;
 }
@@ -77,18 +81,28 @@
 static NSMutableDictionary<NSNumber *, RTTab *> *sTabs;
 static NSMutableDictionary<NSNumber *, void (^)(NSDictionary *)> *sWaiting;
 static NSMutableArray<RTWebScript *> *sScripts;
+static NSMutableArray<void (^)(int, NSString *)> *sWatchers;
 static IMP sDidCreate;
 static BOOL sBroken;
 
-/// done gets nil if it didn't work. If the tab closes first, it isn't called.
-static int Send(int tab, NSString *method, NSDictionary *parameters, void (^done)(NSDictionary *result)) {
+/// done gets nil if it didn't work. If the tab closes first, it isn't called. A session is a frame that has its own process.
+static int SendTo(int tab, NSString *session, NSString *method, NSDictionary *parameters, void (^done)(NSDictionary *result)) {
     static int last = 1 << 30;  // far from the numbers Radian and CEF use
     int number = ++last;
     if (done) sWaiting[@(number)] = done;
-    NSData *json = [NSJSONSerialization dataWithJSONObject:@{ @"id" : @(number), @"method" : method, @"params" : parameters } options:0 error:nil];
-    if (RTBrowserSend(tab, json)) return number;
+    NSMutableDictionary *message = [@{ @"id" : @(number), @"method" : method, @"params" : parameters } mutableCopy];
+    message[@"sessionId"] = session;
+    if (RTBrowserSend(tab, [NSJSONSerialization dataWithJSONObject:message options:0 error:nil])) return number;
     [sWaiting removeObjectForKey:@(number)];
     return 0;
+}
+
+static int Send(int tab, NSString *method, NSDictionary *parameters, void (^done)(NSDictionary *result)) { return SendTo(tab, nil, method, parameters, done); }
+
+/// Frames from other sites have their own process, and are only told things once they're attached to. That isn't waited for
+/// with loading them.
+static void AttachFrames(int tab, NSString *session, BOOL on) {
+    SendTo(tab, session, @"Target.setAutoAttach", @{ @"autoAttach" : @(on), @"waitForDebuggerOnStart" : @NO, @"flatten" : @YES, @"filter" : @[ @{ @"type" : @"iframe" } ] }, nil);
 }
 
 static NSDictionary *Parse(const void *json, size_t length) {
@@ -201,6 +215,10 @@ static void AttachIsolatedFrame(RTTab *tab, RTWebScript *script, NSString *frame
     });
 }
 
+static void TellWatchers(RTTab *tab, NSString *url) {
+    if (url.length) for (void (^shows)(int, NSString *) in sWatchers) shows(tab->number, url);
+}
+
 static void WalkFrameTree(RTTab *tab, NSDictionary *node, BOOL isTop, RTWebScript *onlyScript) {
     NSDictionary *frame = node[@"frame"];
     NSString *frameId = [frame[@"id"] isKindOfClass:NSString.class] ? frame[@"id"] : nil;
@@ -210,6 +228,7 @@ static void WalkFrameTree(RTTab *tab, NSDictionary *node, BOOL isTop, RTWebScrip
         if (isTop) {
             tab->topFrameId = frameId;
             tab->topURL = url;
+            TellWatchers(tab, url);
         }
         for (RTWebScript *script in sScripts) {
             if (!script->isolated || !script->on) continue;
@@ -262,15 +281,17 @@ static void UpdateTabForScript(RTTab *tab, RTWebScript *script) {
     }
 }
 
-static void Event(RTObserver *observer, RTCounted *browser, const RTCEFString *name, const void *json, size_t length) {
-    static const RTChar16 kNavigated[] = u"Page.frameNavigated";
-    static const size_t kNavLength = sizeof(kNavigated) / sizeof(*kNavigated) - 1;
-    static const RTChar16 kDetached[] = u"Page.frameDetached";
-    static const size_t kDetLength = sizeof(kDetached) / sizeof(*kDetached) - 1;
+static BOOL IsNamed(const RTCEFString *name, const char *text) {
+    size_t length = strlen(text);
+    if (name->length != length) return NO;
+    for (size_t i = 0; i < length; i++) if (name->text[i] != text[i]) return NO;
+    return YES;
+}
 
+static void Event(RTObserver *observer, RTCounted *browser, const RTCEFString *name, const void *json, size_t length) {
     RTTab *tab = sTabs[@(RTBrowserNumber(browser))];
     if (tab && name) {
-        if (name->length == kNavLength && !memcmp(name->text, kNavigated, kNavLength * sizeof(*kNavigated))) {
+        if (IsNamed(name, "Page.frameNavigated")) {
             NSDictionary *frame = Parse(json, length)[@"frame"];
             NSString *frameId = [frame[@"id"] isKindOfClass:NSString.class] ? frame[@"id"] : nil;
             NSString *url = [frame[@"url"] isKindOfClass:NSString.class] ? frame[@"url"] : nil;
@@ -280,6 +301,7 @@ static void Event(RTObserver *observer, RTCounted *browser, const RTCEFString *n
                 tab->topFrameId = frameId;
                 tab->topURL = url;
                 if (frameId.length && url.length) tab->frameURLs[frameId] = url;
+                TellWatchers(tab, url);
                 for (RTWebScript *script in sScripts) {
                     if (!script->isolated) {
                         ShowsMainWorldPage(tab, script);
@@ -294,12 +316,26 @@ static void Event(RTObserver *observer, RTCounted *browser, const RTCEFString *n
                     if (script->isolated && script->on) AttachIsolatedFrame(tab, script, frameId, url, NO);
                 }
             }
-        } else if (name->length == kDetLength && !memcmp(name->text, kDetached, kDetLength * sizeof(*kDetached))) {
+        } else if (IsNamed(name, "Page.frameDetached")) {
             NSString *frameId = Parse(json, length)[@"frameId"];
             if ([frameId isKindOfClass:NSString.class] && frameId.length) {
                 [tab->frameURLs removeObjectForKey:frameId];
                 for (RTWebScript *script in sScripts) if (script->isolated) LoseFrame(tab, script, frameId);
             }
+        } else if ((!tab->topURL.length || [tab->topURL isEqual:@"about:blank"]) && IsNamed(name, "Page.frameStartedNavigating")) {
+            // A new tab, with nothing to see yet.
+            NSString *url = Parse(json, length)[@"url"];
+            if ([url isKindOfClass:NSString.class]) TellWatchers(tab, url);
+        } else if (tab->settings.count && IsNamed(name, "Target.attachedToTarget")) {
+            NSString *session = Parse(json, length)[@"sessionId"];
+            if ([session isKindOfClass:NSString.class]) {
+                [tab->sessions addObject:session];
+                for (NSString *method in tab->settings) SendTo(tab->number, session, method, tab->settings[method], nil);
+                AttachFrames(tab->number, session, YES);  // and those in it
+            }
+        } else if (tab->sessions.count && IsNamed(name, "Target.detachedFromTarget")) {
+            NSString *session = Parse(json, length)[@"sessionId"];
+            if ([session isKindOfClass:NSString.class]) [tab->sessions removeObject:session];
         }
     }
     RTRelease(browser);
@@ -356,6 +392,7 @@ static void EnsureInitialized(void) {
     sTabs = [NSMutableDictionary dictionary];
     sWaiting = [NSMutableDictionary dictionary];
     sScripts = [NSMutableArray array];
+    sWatchers = [NSMutableArray array];
     sDidCreate = RTHook("CEFSession", @selector(sessionDidCreate), (IMP)DidCreate);
 }
 
@@ -439,6 +476,27 @@ static void EnsureInitialized(void) {
 @end
 
 BOOL RTHasWebPages(void) { return dlsym(RTLD_DEFAULT, "cef_browser_host_get_browser_by_identifier") && [RTClass("CEFSession") instancesRespondToSelector:@selector(sessionDidCreate)]; }
+
+void RTWatchPages(void (^shows)(int, NSString *)) {
+    EnsureInitialized();
+    [sWatchers addObject:[shows copy]];
+}
+
+NSDictionary<NSNumber *, NSString *> *RTPageURLs(void) {
+    NSMutableDictionary *urls = [NSMutableDictionary dictionary];
+    for (NSNumber *number in sTabs) urls[number] = sTabs[number]->topURL;
+    return urls;
+}
+
+void RTKeepSetting(int number, NSString *method, NSDictionary *parameters) {
+    RTTab *tab = sTabs[@(number)];
+    if (!tab) return;
+    NSUInteger before = tab->settings.count;
+    tab->settings[method] = parameters;
+    Send(number, method, parameters ?: @{}, nil);
+    for (NSString *session in tab->sessions) SendTo(number, session, method, parameters ?: @{}, nil);
+    if (!before != !tab->settings.count) AttachFrames(number, nil, !before);
+}
 
 static RTWebScript *RegisterScript(BOOL isolated, NSString *worldName, NSString *function,
                                    BOOL (^frameFilter)(NSString *, NSString *, BOOL),
