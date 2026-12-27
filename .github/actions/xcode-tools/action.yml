@@ -1,0 +1,23 @@
+name: Xcode tools
+description: Builds with the macOS 27 SDK on a macOS 26 machine. GitHub has many of those, and few with macOS 27.
+runs:
+  using: composite
+  steps:
+    # A new version in the script is a new cache. The script checks what's in it every time.
+    - id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: build/xcode-tools/*.pkg
+        key: xcode-tools-${{ hashFiles('scripts/get-xcode-tools') }}
+    - shell: bash
+      run: |
+        folder=$(scripts/get-xcode-tools)
+        echo "DEVELOPER_DIR=$folder" >>"$GITHUB_ENV"
+        DEVELOPER_DIR=$folder xcrun swiftc --version
+        DEVELOPER_DIR=$folder xcrun --show-sdk-version
+    # Right away, so a build that fails later doesn't download it again.
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: build/xcode-tools/*.pkg
+        key: ${{ steps.cache.outputs.cache-primary-key }}

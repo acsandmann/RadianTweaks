@@ -4,16 +4,24 @@ on:
   pull_request:
   push:
     branches: [main]
+  # GitHub deletes a cache that nothing used for a week.
+  schedule:
+    - cron: "17 5 * * 1,4"
 
 permissions:
   contents: read
 
+# Only the newest push matters.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
-    # GitHub's macOS 27 machines are called xcode-27.
-    runs-on: xcode-27
-    timeout-minutes: 15
+    runs-on: macos-26
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/xcode-tools
       - run: make -j4 all
       - run: make -j4 check

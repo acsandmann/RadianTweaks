@@ -1,0 +1,49 @@
+#!/bin/sh
+# Gets Apple's Command Line Tools with the macOS 27 SDK into build/xcode-tools, for GitHub's macOS 26 machines, and
+# prints the folder to put in DEVELOPER_DIR. Nothing is installed. Your own Mac doesn't need this.
+#   scripts/get-xcode-tools            downloads what isn't there yet, checks it and unpacks it
+#   scripts/get-xcode-tools --latest   prints what Apple offers now, to put below when this version is gone
+set -eu
+cd "$(dirname "$0")/.."
+from=https://swcdn.apple.com/content/downloads/08/36/142-28105-A_F0FG4R1Z8A/izhlhjech0hbdntjjczgxtbxekul3hbw4l
+version=27.3
+tools=79e98a9a124171de68b51f0bad7ae9fef2dd285a556d9ca54a6177db7bb9608e
+sdk=c83c0a30f02c70b1b36bc0b82aa8216ae8e0fb51fd768ce09072d7a1d4b356ec
+
+if [ "${1:-}" = --latest ]; then
+    catalog=https://swscan.apple.com/content/catalogs/others/index-27-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog.gz
+    curl -fsSL "$catalog" | gunzip | python3 -c 'import plistlib, sys
+products = plistlib.loads(sys.stdin.buffer.read())["Products"].values()
+found = [(p["PostDate"], [x["URL"] for x in p["Packages"] if x["URL"].endswith(("CLTools_Executables.pkg", "CLTools_macOSNMOS_SDK.pkg"))]) for p in products if "Packages" in p]
+date, urls = max(f for f in found if len(f[1]) == 2)
+print(date.date(), *urls, sep="\n")'
+    exit
+fi
+
+out=build/xcode-tools
+mkdir -p $out
+get() {
+    file=$out/$1
+    is_right() { [ "$(shasum -a 256 "$file" 2>/dev/null | cut -d' ' -f1)" = "$2" ]; }
+    is_right "$@" && return
+    # Apple's servers turn GitHub's machines away now and then, so this keeps trying for ten minutes.
+    tries=0
+    until curl -fsSL --proto '=https' --proto-redir '=https' --max-time 600 -o "$file" "$from/$1"; do
+        tries=$((tries + 1))
+        [ $tries -lt 40 ] || { echo "Apple doesn't offer $1 anymore, or not right now. See scripts/get-xcode-tools --latest." >&2; exit 1; }
+        sleep 15
+    done
+    is_right "$@" || { echo "The download of $1 is damaged." >&2; rm -f "$file"; exit 1; }
+}
+get CLTools_Executables.pkg $tools
+get CLTools_macOSNMOS_SDK.pkg $sdk
+
+work=$(mktemp -d $out/unpack.XXXXXX); trap 'rm -rf "$work"' EXIT
+pkgutil --expand-full $out/CLTools_Executables.pkg "$work/tools"
+pkgutil --expand-full $out/CLTools_macOSNMOS_SDK.pkg "$work/sdk"
+inside=Payload/Library/Developer/CommandLineTools
+mv "$work/sdk/$inside/SDKs" "$work/tools/$inside/SDKs"
+ln -s MacOSX$version.sdk "$work/tools/$inside/SDKs/MacOSX.sdk"
+rm -rf $out/CommandLineTools
+mv "$work/tools/$inside" $out/CommandLineTools
+echo "$PWD/$out/CommandLineTools"
