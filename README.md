@@ -1,41 +1,74 @@
 # RadianTweaks
 
-Small tweaks for [Radian](https://radian.to), with a page of their own in its settings.
+small tweaks for [Radian](https://radian.to), with a page of their own in its settings.
 
-Unofficial, and not affiliated with Lustral Studio. Needs Apple silicon and macOS 27.
+unofficial, and not affiliated with Lustral Studio. needs Apple silicon and macOS 27.
 
 ## Install
 
-1. Install Radian and open it once.
-2. Open **Terminal** (press ⌘Space and type its name), paste this and press Return:
+open Radian once, then paste this into a terminal of your choice:
 
-   ```sh
-   curl -fsSL https://raw.githubusercontent.com/acsandmann/RadianTweaks/main/get.sh | sh
-   ```
+```sh
+curl -fsSL https://raw.githubusercontent.com/acsandmann/RadianTweaks/main/get.sh | sh
+```
 
-Radian closes and opens again on its new Tweaks page, in **Radian > Settings > Tweaks**. Every tweak starts off.
+if macOS asks, let <terminal> modify apps: that's how the tweaks get loaded into Radian. They're in **Radian > Settings > Tweaks**, with **Remove** at the bottom.
 
-macOS can stop you at two points:
+## Tweaks
 
-- **“Possible malware, Paste blocked”** comes up for any command if you don't use Terminal much. It's a good warning to take seriously: [this is what the command runs](get.sh). If you trust it, choose **Paste Anyway**.
-- **Terminal would like to modify apps on your Mac.** Allow it, since that's how the tweaks get into Radian. If you said no, turn Terminal on in **System Settings > Privacy & Security > App Management**.
+<table>
+<tr>
+<td><b>Tab Trees</b><br>Tabs opened from a tab go in a tree below it. Fold trees, or drag tabs in and out.</td>
+<td width="260"><img src="docs/tab-trees.png" width="240" alt="Tabs in two trees"></td>
+</tr>
+<tr>
+<td><b>Media Controls</b><br>What's playing, at the bottom of the sidebar. Point at it for the controls.</td>
+<td><img src="docs/media-controls.png" width="240" alt="A song with its controls"></td>
+</tr>
+<tr>
+<td><b>Swipe Between Spaces</b><br>Swipe with two fingers on the sidebar, or click the dots.</td>
+<td><img src="docs/spaces.png" width="240" alt="A dot for each space"></td>
+</tr>
+<tr>
+<td><b>Apple Passwords</b><br>Fills in your logins, and saves new ones. ⇧⌘\ opens the list for a site.</td>
+<td><img src="docs/apple-passwords.png" width="240" alt="Saved logins below a field"></td>
+</tr>
+<tr>
+<td><b>Strong passwords</b><br>Part of Apple Passwords. Suggests one that fits the site's rules.</td>
+<td><img src="docs/strong-password.png" width="240" alt="Suggested passwords below a field"></td>
+</tr>
+<tr>
+<td><b>Settings Search</b><br>Finds any of Radian's settings. Press ⌘F.</td>
+<td><img src="docs/settings-search.png" width="240" alt="Settings that match a search"></td>
+</tr>
+<tr><td colspan="2"><b>Passkeys</b><br>Sign in with your passkeys from Apple Passwords. A small Safari window asks for them.</td></tr>
+<tr><td colspan="2"><b>Command Line</b><br>Lets agents and scripts use Radian with the <code>radian</code> command. They can be kept to a folder of their own.</td></tr>
+<tr><td colspan="2"><b>Add Tab Button at the Bottom</b>, <b>Hide Add Tab Button</b>, <b>Hide Profile Button</b><br>A tidier sidebar.</td></tr>
+</table>
 
-To remove everything, choose **Remove** at the bottom of the Tweaks page.
+## Good to know
 
-## Passkeys
+<details>
+<summary><b>Setting up Apple Passwords</b></summary>
 
-Apple only lets browsers it has approved use passkeys, and Radian isn't one yet. With **Passkeys** on, a small Safari window asks for them instead, with your passkeys from Apple Passwords. If Safari wasn't open, it closes again afterwards.
+- Apple hasn't approved Radian for this yet, so it goes through another browser that is. You need one installed, like Chrome, Brave, Edge or Vivaldi.
+- macOS shows a 6-digit code to type in, once each time you open Radian.
+- Passwords stay in memory for up to two minutes, and are never written to disk.
+- Radian's own **iCloud Passwords** button is hidden while this is on.
 
-It needs two things turned on, and tells you if one is missing:
+</details>
 
-- **Allow JavaScript from Apple Events**, in Safari's settings under **Developer**. That tab shows up after you turn on **Advanced > Show features for web developers**. Any app you allow to control Safari can then run scripts on its pages.
-- Permission to control Safari, which macOS asks for the first time. It calls RadianTweaks `safari-passkey`. If you said no, turn it on in **System Settings > Privacy & Security > Automation**.
+<details>
+<summary><b>Setting up Passkeys</b></summary>
 
-Suggesting passkeys while you type in a field, and passkeys in a frame inside another site, don't work. If you have an extension that does the same thing, turn it off.
+- In Safari's settings, turn on **Advanced > Show features for web developers**, then **Developer > Allow JavaScript from Apple Events**. Any app you allow to control Safari can then run scripts on its pages.
+- Let `safari-passkey` control Safari when macOS asks. If you said no, it's in **System Settings > Privacy & Security > Automation**.
+- Passkeys in a frame inside another site don't work. Turn off extensions that do the same thing.
 
-## Command Line
+</details>
 
-With **Command Line** on, agents and scripts on your Mac can use Radian with the `radian` command: read and fill in pages in background tabs, with the sites you're signed in to, and organize tabs, folders and spaces.
+<details>
+<summary><b>Using Command Line</b></summary>
 
 ```sh
 radian open example.com --read
@@ -44,59 +77,55 @@ radian skills install   # teaches your agents the command
 radian --help
 ```
 
-It's a trimmed copy of [Ardia's command line tool](https://github.com/ardia-browser/plugins), made to work with Radian. Some things have other names: a group is a folder of saved tabs, and a profile is a space.
+While it's on, any program running as you can see and change every page you're signed in to, except in private windows. **Keep Agents in Their Own Folder** keeps agents that use the command to the tabs they opened. Those are still signed in to your sites, and it doesn't stop a malicious program.
 
-While it's on, any program running as you can see and change every page you're signed in to. Web pages, other people on your Mac and other computers can't get in, and private windows are left out.
+</details>
 
-**Keep Agents in Their Own Folder** limits that to tabs agents opened. Those go in an Agents folder, and closed ones don't pile up in it. Your other tabs, history and pinned tabs, and Radian's menus are off limits. Drag a tab out of the folder to keep it for yourself. It stops agents that use the `radian` command from getting into your tabs, but their own tabs are signed in to the same sites, and it's no protection from a malicious program on your Mac.
+<details>
+<summary><b>The <code>radiantweaks</code> command</b></summary>
 
-## The `radiantweaks` command
-
-The same switches, for your terminal. Changes show up in Radian straight away. If it isn't found, add `~/.local/bin` to your `PATH`.
+The same switches, for your terminal: `radiantweaks list` and so on. If it isn't found, add `~/.local/bin` to your `PATH`.
 
 | Command | What it does |
 |---|---|
-| `radiantweaks list` | Shows the tweaks and which are on |
-| `radiantweaks on "Hide Add Tab Button"` | Turns tweaks on. `off` and `toggle` work the same way |
-| `radiantweaks pause`, `resume` | Turns every tweak off, and back on |
-| `radiantweaks export tweaks.json`, `import` | Saves which tweaks are on, and loads them again |
-| `radiantweaks status`, `doctor` | Shows what's installed, and fixes it |
-| `radiantweaks update` | Installs the latest RadianTweaks |
-| `radiantweaks update-radian` | Updates Radian |
-| `radiantweaks restore` | Puts the original Radian back. `--purge` deletes RadianTweaks too |
+| `list` | Shows the tweaks and which are on |
+| `on "Tab Trees"`, `off`, `toggle` | Changes tweaks |
+| `pause`, `resume` | Turns every tweak off, and back on |
+| `export tweaks.json`, `import` | Saves which tweaks are on, and loads them again |
+| `status`, `doctor` | Shows what's installed, and fixes it |
+| `update`, `update-radian` | Updates RadianTweaks, or Radian |
+| `restore` | Puts the original Radian back. `--purge` deletes RadianTweaks too |
 
-## Updating
+</details>
 
-**Radian** updates like it always does, and the tweaks are in the new version when it opens. If a future Radian can't update with tweaks in it, **Settings > Tweaks** has a button that opens the original to update, then puts the tweaks back.
+<details>
+<summary><b>Updates and problems</b></summary>
 
-**RadianTweaks** updates by itself when Radian quits. To turn that off, use **Update RadianTweaks Automatically** in **Settings > Tweaks**.
+- Radian updates as usual and keeps the tweaks. RadianTweaks updates when Radian quits, unless you turn that off on the Tweaks page.
+- After two crashes in a row, Radian opens with every tweak off. If an update breaks a tweak, that one turns itself off and says so.
+- If you didn't let Terminal modify apps, turn it on in **System Settings > Privacy & Security > App Management**.
+- If macOS says **Possible malware, Paste blocked**, that comes up for any command if you rarely use Terminal. [This is what it runs](get.sh). If you trust it, choose **Paste Anyway**.
+- If the Tweaks page is gone, run the install line again. Your choices are kept.
 
-## If something goes wrong
+</details>
 
-If Radian crashes twice in a row, the next launch has every tweak off. Turn them back on in **Settings > Tweaks**. If it still crashes, RadianTweaks leaves itself out completely.
+<details>
+<summary><b>What it changes</b></summary>
 
-If an update changes something a tweak needs, that tweak turns itself off and says so in Settings.
+- Radian's copy of the Sparkle framework gets one extra line that loads the add-on, and a signature made on your Mac. Radian's own executable isn't touched. The original is in `~/Library/Application Support/RadianTweaks`.
+- The add-on can do everything Radian is allowed to, like use your camera, microphone and iCloud. Any software running as you could replace it. Only install it if you're fine with that.
 
-If the Tweaks page is gone, run the line from [Install](#install) again. Your choices are kept.
+</details>
 
-## Building it yourself
+## Build it yourself
 
-This needs Apple's developer tools (`xcode-select --install`), and [Rust](https://rustup.rs) for the `radiantweaks` command:
+Needs Apple's developer tools (`xcode-select --install`) and [Rust](https://rustup.rs). To update, run `git pull && ./install.sh`. [More about the code](CONTRIBUTING.md).
 
 ```sh
 git clone https://github.com/acsandmann/RadianTweaks.git
-cd RadianTweaks
-./install.sh
+cd RadianTweaks && ./install.sh
 ```
-
-Then quit and reopen Radian. It doesn't update by itself this way: run `git pull && ./install.sh` in that folder, or the line from [Install](#install) to switch to releases.
-
-## What it changes
-
-Radian's copy of the Sparkle framework gets one extra line that loads the add-on, and a signature made on your Mac. Radian's own executable isn't touched, so your access and iCloud keep working. The original framework, the add-on and a log are in `~/Library/Application Support/RadianTweaks`.
-
-The add-on runs inside your browser with everything Radian is allowed to do, like using your camera, microphone and iCloud. Any software running as you could replace it. Only install it if you're fine with that.
 
 ## License
 
-[MIT](LICENSE). The `radian` command is a changed copy of Ardia's, under the [Apache License 2.0](radian-cli/LICENSE). [Its readme](radian-cli/README.md) lists the changes and the other software in it.
+[MIT](LICENSE). The `radian` command is a changed copy of [Ardia's](https://github.com/ardia-browser/plugins), under the [Apache License 2.0](radian-cli/LICENSE). [Its readme](radian-cli/README.md) lists the changes.

@@ -5,6 +5,7 @@
 #import "Patches/SwipeSpaces/SpaceDots.h"
 #import "StdPatch/Sidebar.h"
 #import "StdPatch/TabList.h"
+#import "StdPatch/Web.h"
 
 // Swift can't see inside structs that hold Objective-C strings.
 static inline NSString *RTPatchKey(RTPatch *patch) { return patch->key; }

@@ -13,12 +13,13 @@ DYLIB := $(shell find src/dylib -name '*.m' ! -name Inspect.m ! -name Background
 OBJS := $(DYLIB:src/dylib/%.m=build/obj/%.o) build/swift.o
 # Scripts for web pages go into the binaries as they are.
 PAGE := src/dylib/Patches/Passkeys/page.js
+PASSWORDS_PAGE := src/dylib/Patches/ApplePasswords/page.js
 embed = -Xlinker -sectcreate -Xlinker __TEXT -Xlinker $1 -Xlinker $2
-LINK := swiftc -target $(TARGET) -emit-library $(FRAMEWORKS) -Xlinker -install_name -Xlinker @rpath/RadianTweaks.dylib $(call embed,__passkeys_js,$(PAGE))
+LINK := swiftc -target $(TARGET) -emit-library $(FRAMEWORKS) -Xlinker -install_name -Xlinker @rpath/RadianTweaks.dylib $(call embed,__passkeys_js,$(PAGE)) $(call embed,__passwords_js,$(PASSWORDS_PAGE))
 
-all: build/radian build/radianpatch build/safari-passkey build/RadianTweaks.dylib build/patches.json
+all: build/radian build/radianpatch build/safari-passkey build/apple-passwords build/RadianTweaks.dylib build/patches.json
 
-build/RadianTweaks.dylib: $(OBJS) $(PAGE)
+build/RadianTweaks.dylib: $(OBJS) $(PAGE) $(PASSWORDS_PAGE)
 	$(LINK) -o $@ $(OBJS)
 
 # Also writes the header the Objective-C files use to reach the Swift ones.
@@ -45,6 +46,12 @@ build/safari-passkey: $(wildcard src/passkey/*) Makefile
 	swiftc -target $(TARGET) -swift-version 5 -O $(call embed,__safari_js,src/passkey/safari.js) -o $@ src/passkey/main.swift
 	codesign --force --sign - --identifier com.radiantweaks.safari-passkey --options runtime --entitlements src/passkey/entitlements.plist $@
 
+# Brokers stdio to Apple's PasswordManagerBrowserExtensionHelper through an entitled Chromium browser.
+build/apple-passwords: $(wildcard src/passwords/*) Makefile
+	@mkdir -p build
+	clang $(CFLAGS) -framework Foundation -framework Security -o $@ src/passwords/main.m
+	codesign --force --sign - --identifier com.radiantweaks.apple-passwords $@
+
 # The radian command, with the version of RadianTweaks.
 BUN := build/bun/bun-1.4.5
 build/radian: $(shell find radian-cli -type f ! -name '*.md') | $(BUN)
@@ -54,7 +61,7 @@ $(BUN):
 	scripts/get-bun
 
 # Everything that runs without Radian.
-check: check-patches check-cli check-safe-mode check-trees check-install check-setup check-releases check-check-radian check-update-radian
+check: check-patches check-cli check-safe-mode check-trees check-passwords check-install check-setup check-releases check-check-radian check-update-radian
 
 check-patches: build/patches.json
 	@scripts/check-patches
@@ -68,6 +75,9 @@ check-safe-mode: build/safe-mode
 check-trees: build/trees
 	@$<
 
+check-passwords: build/passwords
+	@$<
+
 check-install check-setup check-releases check-check-radian check-update-radian: check-%: build/radianpatch
 	@tests/radianpatch.sh $*
 
@@ -78,15 +88,20 @@ build/trees: tests/trees.swift src/dylib/Patches/TabTrees/Forest.swift
 	@mkdir -p build
 	swiftc -target $(TARGET) -swift-version 5 -parse-as-library -o $@ $^
 
+build/passwords: tests/passwords.swift src/dylib/Patches/ApplePasswords/SRP.swift src/dylib/Patches/ApplePasswords/PasswordsClient.swift
+	@mkdir -p build
+	swiftc -target $(TARGET) -swift-version 5 -O -parse-as-library -o $@ $^
+
 # Every tweak in every pair, in a separate copy of Radian, and an update with Radian's own installer.
 test: all build/Inspect.dylib
 	./test.sh
 	tests/command-line.sh
 	tests/passkeys.sh
+	tests/passwords.sh
 	tests/update.sh
 
 # The add-on with those three, for tests.
-build/Inspect.dylib: $(OBJS) build/obj/DevTools/Inspect.o build/obj/DevTools/Background.o build/obj/DevTools/Preferences.o $(PAGE)
+build/Inspect.dylib: $(OBJS) build/obj/DevTools/Inspect.o build/obj/DevTools/Background.o build/obj/DevTools/Preferences.o $(PAGE) $(PASSWORDS_PAGE)
 	$(LINK) -o $@ $(filter %.o,$^)
 
 # make patch NAME=HideFooButton

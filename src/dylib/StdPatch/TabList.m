@@ -86,7 +86,14 @@ static CGFloat ToRadian(RTFold *fold, CGFloat y) {
 #pragma mark Tabs
 
 static RTPlace *Known(NSView *view) { return view ? objc_getAssociatedObject(view, kPlace) : nil; }
-static void Forget(NSView *view) { objc_setAssociatedObject(view, kPlace, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+static void Forget(NSView *view) {
+    RTPlace *place = Known(view);
+    if (place && place->isTab) {
+        NSView *artwork = RTObject(view, "surface");
+        if ([artwork isKindOfClass:NSView.class]) objc_setAssociatedObject(artwork, kPlace, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    objc_setAssociatedObject(view, kPlace, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 
 /// Where Radian thinks a view is.
 static NSRect Place(NSView *view) {
@@ -134,6 +141,18 @@ static void Move(CGFloat moved, CGFloat inset, void (^move)(void)) {
     sInset = insetBefore;
 }
 
+static void WidenLayers(NSView *artwork, CGFloat width) {
+    [CATransaction begin];
+    CATransaction.disableActions = YES;
+    for (CALayer *layer in artwork.layer.sublayers) {
+        CGRect frame = layer.frame;
+        if (frame.size.width <= 0 || frame.size.width == width || frame.origin.x) continue;
+        frame.size.width = width;
+        layer.frame = frame;
+    }
+    [CATransaction commit];
+}
+
 /// The highlight is as wide as the list, also when the tab isn't. It shares the tab's place.
 static void Widen(NSView *tab) {
     RTPlace *place = Known(tab);
@@ -143,17 +162,9 @@ static void Widen(NSView *tab) {
     NSRect wide = tab.frame;
     wide.origin.x -= place->inset;
     wide.size.width += place->inset;
-    if (!objc_getAssociatedObject(artwork, kPlace)) objc_setAssociatedObject(artwork, kPlace, place, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (Known(artwork) != place) objc_setAssociatedObject(artwork, kPlace, place, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!NSEqualRects(artwork.frame, wide)) artwork.frame = wide;
-    [CATransaction begin];
-    CATransaction.disableActions = YES;
-    for (CALayer *layer in artwork.layer.sublayers) {
-        CGRect frame = layer.frame;
-        if (frame.size.width <= 0 || frame.size.width == wide.size.width || frame.origin.x) continue;
-        frame.size.width = wide.size.width;
-        layer.frame = frame;
-    }
-    [CATransaction commit];
+    WidenLayers(artwork, wide.size.width);
 }
 
 /// Radian puts the highlight where the tab is in more ways than can be hooked, so it's kept in the list's full width itself.
@@ -169,6 +180,7 @@ static void HookArtwork(void) {
         RTPlace *place = sLook ? Known(artwork) : nil;
         if (place) size.width = NSWidth(place->rect);
         setSize(artwork, @selector(setFrameSize:), size);
+        if (place) WidenLayers(artwork, NSWidth(place->rect));
     }));
     __block void (*setFrame)(id, SEL, NSRect);
     setFrame = (void *)RTHook(RTRadianTabArtwork, @selector(setFrame:), imp_implementationWithBlock(^(NSView *artwork, NSRect rect) {
@@ -178,6 +190,13 @@ static void HookArtwork(void) {
             rect.size.width = NSWidth(place->rect);
         }
         setFrame(artwork, @selector(setFrame:), rect);
+        if (place) WidenLayers(artwork, NSWidth(place->rect));
+    }));
+    __block void (*layout)(id, SEL);
+    layout = (void *)RTHook(RTRadianTabArtwork, @selector(layout), imp_implementationWithBlock(^(NSView *artwork) {
+        layout(artwork, @selector(layout));
+        RTPlace *place = sLook ? Known(artwork) : nil;
+        if (place) WidenLayers(artwork, NSWidth(place->rect));
     }));
 }
 
@@ -239,8 +258,15 @@ static void HookTabs(void) {
     }));
     __block void (*setSize)(id, SEL, NSSize);
     setSize = (void *)RTHook(RTRadianTabRow, @selector(setFrameSize:), imp_implementationWithBlock(^(NSView *tab, NSSize size) {
-        setSize(tab, @selector(setFrameSize:), size);
+        if (!sMoving && Folds() && CALLED_BY_RADIAN) {
+            NSRect before = Place(tab);
+            RTPlace *place = SetPlace(tab, (NSRect){ before.origin, size });
+            size.width -= place->inset;
+        }
+        RTPlace *place = Known(tab);
+        Move(NSMinY(tab.frame) - NSMinY(Place(tab)), place ? place->inset : 0, ^{ setSize(tab, @selector(setFrameSize:), size); });
         Widen(tab);
+        if (FoldIn(tab.superview)) ChangedSoon(tab.superview);
     }));
     __block void (*layout)(id, SEL);
     layout = (void *)RTHook(RTRadianTabRow, @selector(layout), imp_implementationWithBlock(^(NSView *tab) {

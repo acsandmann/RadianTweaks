@@ -59,7 +59,7 @@ NSIndexSet *RTBrowsers(void) {
     if (!RTStartCEF()) return open;
     [open.copy enumerateIndexesUsingBlock:^(NSUInteger number, BOOL *stop) { if (!IsOpen((int)number)) [open removeIndex:number]; }];
     // Some numbers are never used, so it looks a little further.
-    for (int number = last + 1; number <= last + 64; number++) {
+    for (int number = last + 1; number <= last + 256; number++) {
         if (!IsOpen(number)) continue;
         Host *host = usable ? NULL : FindHost(number);
         if (!usable && !host) {

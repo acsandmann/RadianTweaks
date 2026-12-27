@@ -20,6 +20,8 @@
 #define RTRadianSettingsScroll "SettingsScrollView"
 #define RTRadianSettingsPage "SettingsPageView"
 #define RTRadianSettingsSection "SettingsSectionView"
+// Its own button for passwords, over a page's password field.
+#define RTRadianPasswordButton "ShellPasswordSuggestionView"
 // A tab's side of the browser engine.
 #define RTRadianSession "CEFSession"
 // A window's tabs and what's selected.
