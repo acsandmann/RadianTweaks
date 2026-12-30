@@ -9,6 +9,7 @@
 #   js:<script>     runs a script in every tab; wait:<seconds>
 #   click:<x>,<y>   clicks in the browser window; tap:<x>,<y> in Settings
 #   popup-click:<x>,<y>, popup-point:<x>,<y>   the same in an alert or menu
+#   popup-type:<text>, page-type:<text>   types in an alert or menu, or in the page; $'\r', $'\x1b' and $'\uf701' are Return, Escape and Down
 #   press:<x>,<y>   only holds the button down there, until release:<x>,<y>
 #   type:<text>     types into Settings; type:cmd-f is a shortcut
 #   open:<urls>     opens pages

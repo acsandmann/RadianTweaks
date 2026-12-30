@@ -93,6 +93,8 @@ BOOL RTReplaceFunction(const char *name, void *replacement, void *original);
 
 /// Reads a Swift property. Nil or NO if it's gone, or doesn't hold an object.
 id RTObject(id object, const char *property);
+/// One of the numbers in a property that's a number or a few of them. 0 if there's none.
+double RTDouble(id object, const char *property, int index);
 BOOL RTBool(id object, const char *property);
 /// Writes a Swift Bool without telling the views that read it. Put it back before they draw.
 void RTSetBool(id object, const char *property, BOOL value);

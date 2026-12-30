@@ -15,7 +15,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)findOrigin:(void (^)(NSString *_Nullable origin))done;
 /// Browser-verified current URL of this page or frame.
 - (void)findURL:(void (^)(NSString *_Nullable url))done;
-/// Fires a CustomEvent in the page (or in the script's isolated world).
+/// Where this frame starts, in CSS pixels. For one in a page that's from the top of the view, and for the page itself it's
+/// 0, from the top of its shownPart. Not called if it's gone.
+- (void)findPlace:(void (^)(CGPoint place))done;
+/// The view its tab is drawn in.
+@property(nonatomic, readonly, nullable) NSView *view;
+/// The part of the view that shows the page, without what's under Radian's toolbar. Its y goes down from the top.
+@property(nonatomic, readonly) CGRect shownPart;
+/// Fires a CustomEvent in the page. An isolated script gets it from the function it was given, so the page can't hear it.
 - (void)send:(NSString *)event detail:(NSDictionary *)detail;
 @end
 
@@ -41,7 +48,8 @@ void RTKeepSetting(int tab, NSString *method, NSDictionary *_Nullable parameters
 /// received gets nil when the page is gone. failed is called if Radian's browser engine turns out to be different.
 RTWebScript *RTInstallPageScript(NSString *function, void (^received)(RTWebPage *page, NSString *_Nullable text), void (^failed)(void));
 
-/// Runs a script in a dedicated isolated world, hidden from page JavaScript.
+/// Runs a script in a dedicated isolated world, hidden from page JavaScript. It's called with send(text), onStop(function)
+/// and on(name, function), which gets what send:detail: sends.
 /// If frameFilter is non-nil, only frames for which it returns YES receive the script.
 RTWebScript *RTInstallIsolatedScript(NSString *worldName,
                                      NSString *function,

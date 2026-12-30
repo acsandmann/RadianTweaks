@@ -173,13 +173,29 @@ final class PasswordsPanelController: NSObject, NSWindowDelegate {
     private var statusLabel: NSTextField?
     private var spinner: NSProgressIndicator?
     private var newCodeButton: NSButton?
-    private var onUnlocked: (() -> Void)?
+    private var keepsKeyboardUntil = Date.distantPast
     private var onRequestNewCode: (() -> Void)?
     private var onSubmitPin: ((String) -> Void)?
     private var clickOutsideMonitor: Any?
     private var onClose: (() -> Void)?
 
-    var isVisible: Bool { panel?.isVisible == true }
+    var isUnlocking: Bool { pinView != nil && panel?.isVisible == true }
+
+    func focus() {
+        NSApp.activate(ignoringOtherApps: true)
+        panel?.makeKeyAndOrderFront(nil)
+        if let pinView { panel?.makeFirstResponder(pinView) }
+    }
+
+    /// macOS shows its code in a window of its own, which takes the keyboard just after. The code is typed here, so take
+    /// it back, unless someone went to another app.
+    func windowDidResignKey(_ notification: Notification) {
+        guard isUnlocking, Date() < keepsKeyboardUntil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self, self.isUnlocking, !NSApp.isActive, NSWorkspace.shared.frontmostApplication?.activationPolicy != .regular else { return }
+            self.focus()
+        }
+    }
 
     func close() {
         removeOutsideMonitor()
@@ -189,7 +205,6 @@ final class PasswordsPanelController: NSObject, NSWindowDelegate {
         statusLabel = nil
         spinner = nil
         newCodeButton = nil
-        onUnlocked = nil
         let closed = onClose
         onClose = nil
         closed?()
@@ -198,10 +213,9 @@ final class PasswordsPanelController: NSObject, NSWindowDelegate {
     func showUnlock(connecting: Bool,
                     onSubmitPin: @escaping (String) -> Void,
                     onRequestNewCode: @escaping () -> Void,
-                    onUnlocked: @escaping () -> Void) {
+                    onCancel: @escaping () -> Void) {
         self.onSubmitPin = onSubmitPin
         self.onRequestNewCode = onRequestNewCode
-        self.onUnlocked = onUnlocked
 
         let width: CGFloat = 332
         let height: CGFloat = 216
@@ -263,6 +277,7 @@ final class PasswordsPanelController: NSObject, NSWindowDelegate {
         cancel.frame = NSRect(x: width - 92, y: 16, width: 72, height: 24)
         content.addSubview(cancel)
 
+        onClose = onCancel
         present(panel)
         if !connecting { panel.makeFirstResponder(pin) }
     }
@@ -283,6 +298,7 @@ final class PasswordsPanelController: NSObject, NSWindowDelegate {
         pinView?.isEnabled = true
         newCodeButton?.isEnabled = true
         if let pin = pinView { panel?.makeFirstResponder(pin) }
+        keepsKeyboardUntil = Date().addingTimeInterval(2.5)
     }
 
     func setUnlockError(_ message: String, allowRetry: Bool) {
@@ -299,9 +315,8 @@ final class PasswordsPanelController: NSObject, NSWindowDelegate {
     }
 
     func finishUnlockSuccess() {
-        let cb = onUnlocked
+        onClose = nil
         close()
-        cb?()
     }
 
     /// Shows the Quick Accounts Picker for the active tab.

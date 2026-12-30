@@ -83,6 +83,11 @@ id RTObject(id object, const char *name) {
     return (__bridge id)value;
 }
 
+double RTDouble(id object, const char *name, int index) {
+    double *slot = Property(object, name);
+    return slot ? slot[index] : 0;
+}
+
 BOOL RTBool(id object, const char *name) {
     uint8_t *slot = Property(object, name);
     return slot && (*slot & 1);

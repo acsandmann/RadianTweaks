@@ -20,6 +20,7 @@
     BOOL isTopFrame;
     NSInteger contextId;  // 0 for main world; > 0 for an isolated world
 }
+- (void)run:(NSString *)expression then:(void (^_Nullable)(id value))done;
 @end
 
 @interface RTWebScript () {
@@ -28,7 +29,7 @@
     NSString *worldName;
     NSString *source;
     NSString *ask;
-    NSString *stopEvent;
+    NSString *channel;  // where isolated scripts are reached, in their own world
     BOOL (^frameFilter)(NSString *url, NSString *topURL, BOOL isTopFrame);
     void (^received)(RTWebPage *, NSString *);
     void (^failed)(void);
@@ -163,7 +164,7 @@ static void LoseAllForScript(RTTab *tab, RTWebScript *script, BOOL notifyStop) {
     if (!slot) return;
     for (NSString *key in slot->pages.allKeys) {
         RTWebPage *page = slot->pages[key];
-        if (notifyStop && page && script->stopEvent.length) [page send:script->stopEvent detail:@{}];
+        if (notifyStop && page && script->channel) [page run:[NSString stringWithFormat:@"globalThis['%@']?.stop()", script->channel] then:nil];
         LoseFrame(tab, script, key);
     }
 }
@@ -441,8 +442,33 @@ static void EnsureInitialized(void) {
 }
 
 - (void)send:(NSString *)event detail:(NSDictionary *)detail {
-    NSData *json = [NSJSONSerialization dataWithJSONObject:@[ event, @{ @"detail" : detail } ] options:0 error:nil];
-    [self run:[NSString stringWithFormat:@"dispatchEvent(new CustomEvent(...%@))", [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]] then:nil];
+    RTWebScript *owner = script;
+    // A window's events reach the page too, whichever world they're from.
+    NSString *channel = owner ? owner->channel : nil;
+    NSData *json = [NSJSONSerialization dataWithJSONObject:@[ event, channel ? detail : @{ @"detail" : detail } ] options:0 error:nil];
+    NSString *arguments = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+    [self run:channel ? [NSString stringWithFormat:@"globalThis['%@']?.hear(...%@)", channel, arguments] : [NSString stringWithFormat:@"dispatchEvent(new CustomEvent(...%@))", arguments] then:nil];
+}
+
+- (NSView *)view { return RTBrowserView(tab); }
+
+- (CGRect)shownPart {
+    NSView *view = self.view, *container = view;
+    while (container && ![container isKindOfClass:RTClass("BrowserViewContainer")]) container = container.superview;
+    double top = RTDouble(container, "contentInsets", 0), bottom = RTDouble(container, "contentInsets", 1);
+    return CGRectMake(0, top, view.bounds.size.width, MAX(view.bounds.size.height - top - bottom, 0));
+}
+
+- (void)findPlace:(void (^)(CGPoint))done {
+    if (isTopFrame || !frameId.length) return done(CGPointZero);
+    Send(tab, @"DOM.getFrameOwner", @{ @"frameId" : frameId }, ^(NSDictionary *owner) {
+        NSNumber *node = owner[@"backendNodeId"];
+        if (!node) return;
+        Send(self->tab, @"DOM.getBoxModel", @{ @"backendNodeId" : node }, ^(NSDictionary *result) {
+            NSArray<NSNumber *> *corners = result[@"model"][@"content"];
+            if (corners.count == 8) done(CGPointMake(corners[0].doubleValue, corners[1].doubleValue));
+        });
+    });
 }
 
 @end
@@ -509,28 +535,30 @@ static RTWebScript *RegisterScript(BOOL isolated, NSString *worldName, NSString 
     script->received = [received copy];
     script->failed = [failed copy];
     NSString *event = NSUUID.UUID.UUIDString;
-    NSString *stop = NSUUID.UUID.UUIDString;
-    script->stopEvent = stop;
     script->ask = [NSString stringWithFormat:@"new Promise(take => dispatchEvent(new CustomEvent('%@', { detail: take })))", event];
-    NSString *guard = isolated ? @"" : @"if (top === window) ";
     if (isolated) {
+        script->channel = event;
+        script->ask = [NSString stringWithFormat:@"new Promise(take => globalThis['%@'].take(take))", event];
         script->source = [NSString stringWithFormat:
             @"(() => {"
              "  const messages = []; let take; let stopped = false;"
              "  const next = () => { if (!stopped && take && messages.length) { take(messages.shift()); take = null; } };"
-             "  addEventListener('%@', (event) => { event.stopImmediatePropagation(); take = event.detail; next(); });"
-             "  const onStop = [];"
-             "  addEventListener('%@', (event) => { event.stopImmediatePropagation(); stopped = true; while (onStop.length) try { onStop.pop()(); } catch {} });"
-             "  (%@)((text) => { if (!stopped) { messages.push(text); next(); } }, (fn) => onStop.push(fn));"
-             "})()", event, stop, function];
+             "  const onStop = [], hears = new Map();"
+             "  globalThis['%@'] = {"
+             "    take: (asked) => { take = asked; next(); },"
+             "    hear: (name, detail) => hears.get(name)?.(detail),"
+             "    stop: () => { stopped = true; while (onStop.length) try { onStop.pop()(); } catch {} },"
+             "  };"
+             "  (%@)((text) => { if (!stopped) { messages.push(text); next(); } }, (fn) => onStop.push(fn), (name, fn) => hears.set(name, fn));"
+             "})()", event, function];
     } else {
         script->source = [NSString stringWithFormat:
-            @"%@(() => {"
+            @"if (top === window) (() => {"
              "  const messages = []; let take;"
              "  const next = () => { if (take && messages.length) { take(messages.shift()); take = null; } };"
              "  addEventListener('%@', (event) => { event.stopImmediatePropagation(); take = event.detail; next(); });"
              "  (%@)((text) => { messages.push(text); next(); });"
-             "})()", guard, event, function];
+             "})()", event, function];
     }
     [sScripts addObject:script];
     return script;

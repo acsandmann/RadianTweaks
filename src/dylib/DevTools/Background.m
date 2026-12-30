@@ -6,7 +6,7 @@
 #import <Carbon/Carbon.h>
 #import <objc/runtime.h>
 
-static __weak NSWindow *sKey;
+static __weak NSWindow *sKey, *sBefore;  // the one a panel took the keyboard from
 static BOOL sLeft;
 
 static void Replace(Class class, SEL selector, id block) {
@@ -24,6 +24,7 @@ static BOOL CanBeKey(NSWindow *window) { return window.canBecomeKeyWindow && !wi
 static void SetKey(NSWindow *window) {
     NSWindow *old = sKey;
     if (old == window || !CanBeKey(window)) return;
+    if (![old isKindOfClass:NSPanel.class]) sBefore = old;
     sKey = window;
     if (old) [old resignKeyWindow], [old resignMainWindow];
     [window becomeKeyWindow];
@@ -52,7 +53,11 @@ __attribute__((constructor)) static void Background(void) {
     Replace(window, @selector(orderWindow:relativeTo:), ^(NSWindow *self, NSInteger place, NSInteger other) {
         if (place != NSWindowOut) Hide(self);
         order(self, @selector(orderWindow:relativeTo:), place, other);
-        if (place == NSWindowOut && sKey == self) sKey = nil;
+        if (place != NSWindowOut || sKey != self) return;
+        sKey = nil;
+        // macOS gives it back, and not to a window that's only open for a moment.
+        NSWindow *before = sBefore;
+        if ([self isKindOfClass:NSPanel.class] && before.visible) SetKey(before);
     });
     if (!strcmp(getenv("RT_BACKGROUND"), "covered")) return;
     // Radian stops drawing in a window nobody can see.

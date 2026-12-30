@@ -53,7 +53,8 @@ static NSWindow *Popup(void) {
     for (NSWindow *window in NSApp.windows)
         if (window.visible && [NSStringFromClass(window.class) hasSuffix:@"AlertPanel"]) return window;
     for (NSWindow *window in NSApp.windows)
-        if (window.visible && [NSStringFromClass(window.class) hasSuffix:@"PopoverPanel"]) return window;
+        for (NSString *kind in @[ @"PopoverPanel", @"SuggestionPanel", @"FloatingPanel" ])
+            if (window.visible && [NSStringFromClass(window.class) hasSuffix:kind]) return window;
     return nil;
 }
 
@@ -200,8 +201,9 @@ static void Type(NSWindow *window, NSString *text) {
     if (command) text = [text substringFromIndex:4];
     for (NSUInteger i = 0; i < text.length; i++) {
         NSString *key = [text substringWithRange:NSMakeRange(i, 1)];
+        unsigned short code = [key isEqual:@"\r"] ? 36 : [key isEqual:@"\x1b"] ? 53 : [key isEqual:@"\x7f"] ? 51 : [key characterAtIndex:0] == NSDownArrowFunctionKey ? 125 : [key characterAtIndex:0] == NSUpArrowFunctionKey ? 126 : 0;
         NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:command ? NSEventModifierFlagCommand : 0 timestamp:NSProcessInfo.processInfo.systemUptime
-            windowNumber:window.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:[key isEqual:@"\r"] ? 36 : [key isEqual:@"\x1b"] ? 53 : [key isEqual:@"\x7f"] ? 51 : 0];
+            windowNumber:window.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:code];
         if (command) [window performKeyEquivalent:event]; else [window sendEvent:event];
     }
 }
@@ -282,6 +284,8 @@ __attribute__((constructor)) static void Inspect(void) {
         } else if ([names.firstObject hasPrefix:@"point:"]) PointAt(BrowserWindow(), PlaceNamed([names.firstObject substringFromIndex:6]));
         else if ([names.firstObject hasPrefix:@"popup-point:"]) PointAt(Popup(), PlaceIn(Popup(), [names.firstObject substringFromIndex:12]));
         else if ([names.firstObject hasPrefix:@"popup-click:"]) ClickAt(Popup(), PlaceIn(Popup(), [names.firstObject substringFromIndex:12]));
+        else if ([names.firstObject hasPrefix:@"popup-type:"]) Type(Popup(), [names.firstObject substringFromIndex:11]);
+        else if ([names.firstObject hasPrefix:@"page-type:"]) Type(BrowserWindow(), [names.firstObject substringFromIndex:10]);
         else if ([names.firstObject hasPrefix:@"js:"]) RunScript([names.firstObject substringFromIndex:3]);
         else if ([names.firstObject hasPrefix:@"wait:"]) {
             wait = [[names.firstObject substringFromIndex:5] doubleValue] * 4;

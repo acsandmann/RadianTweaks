@@ -93,12 +93,18 @@ build/passwords: tests/passwords.swift src/dylib/Patches/ApplePasswords/SRP.swif
 	@mkdir -p build
 	swiftc -target $(TARGET) -swift-version 5 -O -parse-as-library -o $@ $^
 
+# Stands in for macOS's helper in tests/passwords-list.sh.
+build/passwords-helper: tests/passwords-helper.swift src/dylib/Patches/ApplePasswords/SRP.swift
+	@mkdir -p build
+	swiftc -target $(TARGET) -swift-version 5 -O -parse-as-library -o $@ $^
+
 # Every tweak in every pair, in a separate copy of Radian, and an update with Radian's own installer.
-test: all build/Inspect.dylib
+test: all build/Inspect.dylib build/passwords-helper
 	./test.sh
 	tests/command-line.sh
 	tests/passkeys.sh
 	tests/passwords.sh
+	tests/passwords-list.sh
 	tests/update.sh
 
 # The add-on with those three, for tests.
@@ -112,4 +118,4 @@ patch:
 clean:
 	rm -rf build cli/target
 
-.PHONY: all test patch check check-patches check-cli check-safe-mode check-trees check-install check-setup check-releases check-check-radian check-update-radian clean
+.PHONY: all test patch check check-patches check-cli check-safe-mode check-trees check-passwords check-install check-setup check-releases check-check-radian check-update-radian clean

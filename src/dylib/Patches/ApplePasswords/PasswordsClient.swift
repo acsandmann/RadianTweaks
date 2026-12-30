@@ -112,6 +112,15 @@ enum PasswordsHelperLogic {
         }
     }
 
+    /// The ones for what someone has typed so far. Those that start with it go first.
+    static func matching(_ logins: [SavedLogin], typed: String) -> [SavedLogin] {
+        let text = normalizeUsername(typed)
+        if text.isEmpty { return logins }
+        let names = logins.map { normalizeUsername($0.username) }
+        let starts = logins.indices.filter { names[$0].hasPrefix(text) }
+        return (starts + logins.indices.filter { !names[$0].hasPrefix(text) && names[$0].contains(text) }).map { logins[$0] }
+    }
+
     /// The entry to fill in. There can be several for a name, like one for x.com and one for twitter.com, and some
     /// have no password. Apple also returns names that only start the same.
     static func pickEntry(_ entries: [[String: Any]], username: String, host: String) -> [String: Any]? {
@@ -184,6 +193,7 @@ final class PasswordsClient {
         case codeAvailable = 15
         case getCodes = 16
         case useCode = 17
+        case cancelPairing = 19
     }
 
     private enum Action: Int {
@@ -214,6 +224,11 @@ final class PasswordsClient {
     private static let pwCacheTTL: TimeInterval = 120
     private static let pendingSaveTTL: TimeInterval = 600
     private static let maxFrameBytes: UInt32 = 1 << 20
+    /// macOS doesn't take a code after this.
+    private static let challengeTTL: TimeInterval = 180
+    /// How long to wait for a list, and then for an answer that's late. Shorter in tests.
+    var queryTimeout: TimeInterval = 5
+    var lateTimeout: TimeInterval = 20
 
     private let helperPathProvider: () -> String
     private let queue = DispatchQueue(label: "com.radiantweaks.passwords", qos: .userInitiated)
@@ -223,13 +238,18 @@ final class PasswordsClient {
     private var stdinHandle: FileHandle?
     private var session: SRPSession?
     private var capabilities: [String: Any] = [:]
+    // Answers only say which command they're for. So there's one request of each at a time, and after one that took too
+    // long, the next waits until its answer is out of the way. Otherwise a site could get the logins of another.
     private var waiters: [Int: (Result<[String: Any], Error>) -> Void] = [:]
+    private var late: [Int: UUID] = [:]
+    private var waiting: [Int: [(send: () -> Void, fail: (Error) -> Void)]] = [:]
     private var connectWaiters: [(Result<Void, Error>) -> Void] = []
     private var isConnecting = false
     private var serialQueue: [(@escaping () -> Void) -> Void] = []
     private var serialBusy = false
 
     private var _state: PasswordsState = .disconnected
+    private var _challengedAt: Date?
     var onStateChange: ((PasswordsState) -> Void)?
     /// Asks which account a new password is for, when the page doesn't say and there's more than one. "" is another one.
     var chooseAccount: ((_ host: String, _ usernames: [String], _ chosen: @escaping (String) -> Void) -> Void)?
@@ -255,13 +275,35 @@ final class PasswordsClient {
     var isReady: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return process != nil && session?.isUnlocked == true && _state == .unlocked
+        return _state == .unlocked
     }
 
     var hasPendingChallenge: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return session?.hasChallenge == true
+        return _challengedAt.map { Date().timeIntervalSince($0) < Self.challengeTTL } ?? false
+    }
+
+    private func setChallenged(_ challenged: Bool) {
+        lock.lock()
+        _challengedAt = challenged ? Date() : nil
+        lock.unlock()
+    }
+
+    /// Forgets the session, and answers whoever is waiting. macOS locks it now and then.
+    private func lockSession() {
+        session?.resetHandshake()
+        setChallenged(false)
+        setState(.needsPin)
+        failAll(PasswordsClientError.notUnlocked)
+    }
+
+    private func failAll(_ error: Error) {
+        let (asked, queued) = (waiters, waiting)
+        waiters.removeAll()
+        waiting.removeAll()
+        for callback in asked.values { callback(.failure(error)) }
+        for request in queued.values.joined() { request.fail(error) }
     }
 
     private func setState(_ next: PasswordsState) {
@@ -381,12 +423,13 @@ final class PasswordsClient {
         }
         process = nil
         session = nil
-        let pending = waiters
-        waiters.removeAll()
+        setChallenged(false)
+        late.removeAll()
         serialQueue.removeAll()
         serialBusy = false
-        for (_, cb) in pending { cb(.failure(error)) }
+        // First, so nobody asks again.
         setState(newState)
+        failAll(error)
     }
 
     private func enqueueSerialized(_ work: @escaping (@escaping () -> Void) -> Void) {
@@ -423,6 +466,13 @@ final class PasswordsClient {
             completion(.failure(PasswordsClientError.notConnected))
             return
         }
+        if waiters[cmd.rawValue] != nil || late[cmd.rawValue] != nil {
+            waiting[cmd.rawValue, default: []].append((
+                { [weak self] in self?.sendCommand(cmd, body: body, timeout: timeout, completion: completion) },
+                { completion(.failure($0)) }
+            ))
+            return
+        }
         var msg = body
         msg["cmd"] = cmd.rawValue
         guard let frame = encodeFrame(msg) else {
@@ -434,6 +484,8 @@ final class PasswordsClient {
         if let timeout {
             let item = DispatchWorkItem { [weak self] in
                 guard let self, let cb = self.waiters.removeValue(forKey: cmd.rawValue) else { return }
+                // Saving mostly isn't answered at all.
+                if cmd == .setPassword { self.sendNext(cmd.rawValue) } else { self.expectLate(cmd.rawValue) }
                 cb(.failure(PasswordsClientError.timedOut))
             }
             timer = item
@@ -452,6 +504,20 @@ final class PasswordsClient {
             waiters.removeValue(forKey: cmd.rawValue)
             completion(.failure(error))
         }
+    }
+
+    private func expectLate(_ cmd: Int) {
+        let token = UUID()
+        late[cmd] = token
+        queue.asyncAfter(deadline: .now() + lateTimeout) { [weak self] in
+            guard let self, self.late[cmd] == token else { return }
+            self.teardownLocked(newState: .disconnected, error: PasswordsClientError.timedOut)
+        }
+    }
+
+    private func sendNext(_ cmd: Int) {
+        guard waiting[cmd]?.isEmpty == false else { return }
+        waiting[cmd]!.removeFirst().send()
     }
 
     private static func readExact(fd: Int32, count: Int) -> Data? {
@@ -494,13 +560,15 @@ final class PasswordsClient {
 
     private func handleIncoming(_ message: [String: Any]) {
         guard let cmd = message["cmd"] as? Int else { return }
-        if let waiter = waiters.removeValue(forKey: cmd) {
+        if late.removeValue(forKey: cmd) != nil {
+            sendNext(cmd)
+        } else if let waiter = waiters.removeValue(forKey: cmd) {
             waiter(.success(message))
+            sendNext(cmd)
         }
         if cmd == Command.codeAvailable.rawValue { DispatchQueue.main.async { [weak self] in self?.onNewCode?() } }
         if cmd == Command.passwordsDisabled.rawValue || cmd == Command.reloginNeeded.rawValue {
-            session?.resetHandshake()
-            setState(.needsPin)
+            lockSession()
         }
     }
 
@@ -518,9 +586,21 @@ final class PasswordsClient {
         }
     }
 
+    /// Someone closed the window for the code, so macOS can close the one that shows it.
+    func cancelChallenge() {
+        queue.async { [weak self] in
+            guard let self, self.hasPendingChallenge, !self.isReady, let frame = self.encodeFrame(["cmd": Command.cancelPairing.rawValue]) else { return }
+            try? self.stdinHandle?.write(contentsOf: frame)
+            self.lockSession()
+        }
+    }
+
     private func requestChallengeLocked(completion: @escaping (Result<Void, Error>) -> Void) {
-        guard let session else { return completion(.failure(PasswordsClientError.notConnected)) }
-        session.resetHandshake()
+        guard let used = self.session else { return completion(.failure(PasswordsClientError.notConnected)) }
+        // A new key and name for each code, so an answer about the last one can't pass for this one's.
+        let session = SRPSession(shouldUseBase64: used.shouldUseBase64)
+        self.session = session
+        setChallenged(false)
         let pakeObj: [String: Any] = [
             "TID": session.username,
             "MSG": 0,  // ClientKeyExchange
@@ -562,6 +642,7 @@ final class PasswordsClient {
                 }
                 do {
                     try session.setServerPublicKey(BigUInt(bigEndianBytes: bData), salt: BigUInt(bigEndianBytes: sData))
+                    self.setChallenged(true)
                     self.setState(.needsPin)
                     completion(.success(()))
                 } catch {
@@ -575,7 +656,7 @@ final class PasswordsClient {
         queue.async { [weak self] in
             guard let self else { return }
             guard let session = self.session else { return completion(.failure(PasswordsClientError.notConnected)) }
-            guard session.hasChallenge else {
+            guard session.hasChallenge, self.hasPendingChallenge else {
                 self.requestChallengeLocked { res in
                     switch res {
                     case .success:
@@ -589,6 +670,7 @@ final class PasswordsClient {
             do {
                 try session.deriveSharedKey(pin: pin)
                 let m = try session.computeM()
+                self.setChallenged(false)  // each code works once
                 let pakeObj: [String: Any] = [
                     "TID": session.username,
                     "MSG": 2,  // ClientVerification
@@ -695,7 +777,7 @@ final class PasswordsClient {
         queue.async { [weak self] in
             guard let self else { return }
             self.enqueueSerialized { done in
-                self.encryptedQuery(cmd: .getLoginNames, qid: "CmdGetLoginNames4URL", tabId: tabId, hostname: hostname, payloadBody: ["ACT": Action.ghostSearch.rawValue, "URL": hostname], timeout: 5.0) { result in
+                self.encryptedQuery(cmd: .getLoginNames, qid: "CmdGetLoginNames4URL", tabId: tabId, hostname: hostname, payloadBody: ["ACT": Action.ghostSearch.rawValue, "URL": hostname], timeout: self.queryTimeout) { result in
                     defer { done() }
                     switch result {
                     case .failure(let err):
@@ -704,8 +786,7 @@ final class PasswordsClient {
                         let status = res["STATUS"] as? Int ?? -1
                         if status == 3 { return completion(.success([])) }  // NoResults
                         if status == 9 {  // InvalidSession
-                            self.session?.resetHandshake()
-                            self.setState(.needsPin)
+                            self.lockSession()
                             return completion(.failure(PasswordsClientError.notUnlocked))
                         }
                         guard status == 0 else {
@@ -741,8 +822,7 @@ final class PasswordsClient {
                         let status = res["STATUS"] as? Int ?? -1
                         if status == 3 { return completion(.success(nil)) }
                         if status == 9 {
-                            self.session?.resetHandshake()
-                            self.setState(.needsPin)
+                            self.lockSession()
                             return completion(.failure(PasswordsClientError.notUnlocked))
                         }
                         guard status == 0 else {
@@ -774,7 +854,7 @@ final class PasswordsClient {
 
     /// The codes that fit a page. The first URL is the frame that wants one, and the rest are the ones around it.
     func getCodes(tabId: Int, urls: [String], completion: @escaping (Result<[SavedCode], Error>) -> Void) {
-        queryCodes(.getCodes, "CmdGetOneTimeCodes", .ghostSearch, tabId: tabId, urls: urls, username: "", timeout: 5, completion: completion)
+        queryCodes(.getCodes, "CmdGetOneTimeCodes", .ghostSearch, tabId: tabId, urls: urls, username: "", timeout: queryTimeout, completion: completion)
     }
 
     /// What to type for one of those. macOS can ask for Touch ID first, so this can take a while.
@@ -828,7 +908,7 @@ final class PasswordsClient {
     private func performSaveLocked(host: String, url: String, tabId: Int, detected: String, password: String, generated: Bool, newPwCtx: Bool) {
         enqueueSerialized { [weak self] done in
             guard let self else { return done() }
-            self.encryptedQuery(cmd: .getLoginNames, qid: "CmdGetLoginNames4URL", tabId: tabId, hostname: host, payloadBody: ["ACT": Action.ghostSearch.rawValue, "URL": host], timeout: 5.0) { [weak self] res in
+            self.encryptedQuery(cmd: .getLoginNames, qid: "CmdGetLoginNames4URL", tabId: tabId, hostname: host, payloadBody: ["ACT": Action.ghostSearch.rawValue, "URL": host], timeout: self.queryTimeout) { [weak self] res in
                 guard let self else { return done() }
                 var existing: [String] = []
                 if case .success(let dict) = res, (dict["STATUS"] as? Int) == 0, let entries = dict["Entries"] as? [[String: Any]] {

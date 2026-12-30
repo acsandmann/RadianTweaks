@@ -162,6 +162,9 @@ import Foundation
         ], mru: ["c", "a"])
         check(ordered.map(\.username) == ["c", "a", "b"], "orders logins by MRU")
 
+        let logins = ["me@bo.test", "Bo", "bob", "al"].map { SavedLogin(username: $0, sites: []) }
+        check(PasswordsHelperLogic.matching(logins, typed: "bo").map(\.username) == ["Bo", "bob", "me@bo.test"] && PasswordsHelperLogic.matching(logins, typed: " ").count == 4, "finds logins by what's typed")
+
         // Like x.com, where the first entry can be one with no password.
         let entries: [[String: Any]] = [["USR": "bo", "sites": ["x.com"]], ["USR": "bob", "PWD": "no", "sites": ["x.com"]],
                                         ["USR": "bo", "PWD": "old", "sites": ["twitter.com"]], ["USR": "Bo", "PWD": "yes", "sites": ["x.com"]]]
@@ -181,7 +184,7 @@ import Foundation
         // Standalone Python mock helper implementing Apple's exact native messaging + SRP-6a + AES-GCM protocol.
         let mockScript = """
         #!/usr/bin/env python3
-        import base64, hashlib, json, os, struct, sys
+        import base64, hashlib, json, os, struct, sys, time
 
         N = int(
             "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22"
@@ -217,7 +220,7 @@ import Foundation
             sys.stdout.buffer.write(struct.pack("<I", len(data)) + data)
             sys.stdout.buffer.flush()
 
-        state = {}
+        state, names = {}, set()
         while True:
             msg = read_msg()
             if msg is None: break
@@ -225,11 +228,20 @@ import Foundation
             if cmd == 0: break
             elif cmd == 14:
                 write_msg({"cmd": 14, "capabilities": {"shouldUseBase64": True, "secretSessionVersion": 1}})
+            elif cmd == 4 and msg["url"] == "slow.test":
+                time.sleep(0.6)
+                write_msg({"cmd": 4, "payload": {"SMSG": "for slow.test"}})
+            elif cmd == 4:
+                write_msg({"cmd": 4})
+            elif cmd == 5:
+                write_msg({"cmd": 10})  # locks, and never answers
             elif cmd == 2:
                 m = msg["msg"]
                 pake = json.loads(base64.b64decode(m["PAKE"]).decode())
                 if m["QID"] == "m0":
                     tid = pake["TID"]
+                    if tid in names: sys.exit("the same name and key again")
+                    names.add(tid)
                     A = b2i(base64.b64decode(pake["A"]))
                     salt = b2i(os.urandom(16))
                     b = b2i(os.urandom(32))
@@ -300,6 +312,34 @@ import Foundation
         }
         _ = sem.wait(timeout: .now() + 5)
         check(unlocked && client.isReady && client.state == .unlocked, "PasswordsClient unlocks with valid PIN and verifies server HAMK")
+
+        // An answer only says which command it's for. These two can be told apart by what's wrong with them.
+        client.queryTimeout = 0.3
+        var answers: [String] = []
+        for host in ["slow.test", "fast.test"] {
+            client.getLoginNames(tabId: 1, url: "https://\(host)/") { result in
+                if case .failure(let error) = result { answers.append(error.localizedDescription) }
+                sem.signal()
+            }
+        }
+        for _ in 0..<2 { _ = sem.wait(timeout: .now() + 5) }
+        check(answers == ["Timed out waiting for Apple Passwords.", "Missing response payload."], "a late answer isn't taken for the next site's")
+
+        var locked = false
+        client.getPassword(tabId: 1, url: "https://fast.test/", username: "bo") { result in
+            if case .failure(PasswordsClientError.notUnlocked) = result { locked = true }
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + 2)
+        check(locked && client.state == .needsPin, "a request ends when macOS locks the passwords")
+
+        client.requestChallenge { _ in sem.signal() }
+        _ = sem.wait(timeout: .now() + 5)
+        let hadCode = client.hasPendingChallenge
+        client.cancelChallenge()
+        client.requestChallenge { _ in sem.signal() }
+        _ = sem.wait(timeout: .now() + 5)
+        check(hadCode && client.hasPendingChallenge, "asks for a new code after cancelling")
 
         client.disconnect()
     }
