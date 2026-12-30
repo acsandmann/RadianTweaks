@@ -24,4 +24,5 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/xcode-tools
       - run: make -j4 all
-      - run: make -j4 check
+      # -k, so one failure doesn't hide the others.
+      - run: make -k -j4 check

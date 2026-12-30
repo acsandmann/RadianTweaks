@@ -93,7 +93,10 @@ install)
   ;;
 setup)
   close; rm -rf $RADIANPATCH_HOME; release v1
-  get() { sh get.sh </dev/null >$work/get.txt 2>&1; }
+  # GitHub runs this on macOS 26, which get.sh turns away.
+  mkdir $work/new-macos; printf '#!/bin/sh\necho 27.0\n' >$work/new-macos/sw_vers; cp -R $work/new-macos $work/old-macos; printf '#!/bin/sh\necho 26.4\n' >$work/old-macos/sw_vers; chmod +x $work/*-macos/sw_vers
+  ok "an older macOS is turned away" '! PATH=$work/old-macos:$PATH sh get.sh </dev/null >$work/get.txt 2>&1 && grep -q "macOS 27 or later" $work/get.txt'
+  get() { PATH=$work/new-macos:$PATH sh get.sh </dev/null >$work/get.txt 2>&1; }
   xattr -w com.apple.quarantine '0081;00000000;Test;' $RADIANPATCH_APP
   (sleep 2; xattr -d com.apple.quarantine $RADIANPATCH_APP) &
   ok "one line installs it, after opening a new Radian" 'get && [[ $(value installed) == v1 && $(value patched) == true && $(value open) == true ]] && grep -q "first time" $work/get.txt'

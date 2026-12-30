@@ -60,6 +60,6 @@ When a new Radian is out, run `make test` with it and put its version in `tested
 
 Then tag it: `git tag v0.1.0 && git push origin main v0.1.0`. GitHub checks and builds it, and leaves a draft release. Publish the draft to offer it to everyone. GitHub's machines don't have Radian, so `make test` only runs on your Mac.
 
-GitHub has few machines with macOS 27, so it builds on macOS 26 with Apple's tools for macOS 27, from `scripts/get-xcode-tools`. If Apple takes that version away, `scripts/get-xcode-tools --latest` prints the new ones.
+GitHub has few machines with macOS 27, so it builds on macOS 26 with Apple's tools for macOS 27, from `scripts/get-xcode-tools`. If Apple takes that version away, `scripts/get-xcode-tools --latest` prints the new ones. Sometimes none is free for 15 minutes, and GitHub gives up. The Retry workflow then asks again.
 
 Commits look like `fix(dylib): keep the button hidden after a resize`. Never commit anything from inside Radian.
