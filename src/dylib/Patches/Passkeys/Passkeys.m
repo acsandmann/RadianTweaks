@@ -72,7 +72,8 @@ static void Ask(NSDictionary *request, void (^done)(NSDictionary *answer)) {
 }
 
 BOOL RTPasskeyIsWanted(int tab) {
-    if (sPatch->on)
+    // Nil if passkeys haven't been on since Radian opened.
+    if (sPatch && sPatch->on)
         for (RTWebPage *page in sWanted) if (page.tabNumber == tab) return YES;
     return NO;
 }
